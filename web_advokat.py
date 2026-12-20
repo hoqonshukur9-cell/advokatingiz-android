@@ -100,7 +100,9 @@ def tartib_son(n: int) -> str:
     if n <= 0:
         return son_sozga(n)
     s = son_sozga(n)
-    if s.endswith(("a", "e", "i", "o", "u", "o'")):
+    if s.endswith("ellik"):
+        return s[:-1] + "ginchi"
+    if s.endswith(("a", "e", "i", "o", "u")):
         return s + "nchi"
     return s + "inchi"
 
@@ -147,19 +149,20 @@ def fix_uzbek_typos(text: str) -> str:
 def prepare_tts_text(md: str) -> str:
     s = str(md or "")
     s = s.replace("‘", "'").replace("’", "'").replace("ʻ", "'").replace("`", "'")
+    s = re.sub(r"[\u2010-\u2015\u2212]", "-", s)
     s = re.sub(r"^\s*[-*_]{3,}\s*$", " ", s, flags=re.M)
     s = re.sub(r"^\s*\|?[\s:-]+\|[\s|:-]*$", " ", s, flags=re.M)
     s = s.replace("|", ", ")
     s = re.sub(r"[#*>~_]", " ", s)
 
-    # Ro'yxat boshidagi raqamlar: "1. Ariza" -> "birinchi band. Ariza"
+    # Ro'yxat boshidagi raqamlar: "1. Ariza", "1) Ariza", "- 1. Ariza" -> "birinchi band. Ariza"
     s = re.sub(
-        r"(?m)^\s*(\d{1,3})\.\s+",
+        r"(?m)^\s*(?:[-•]\s*)?(\d{1,3})[.)]\s+",
         lambda m: f"{tartib_son(int(m.group(1)))} band. ",
         s,
     )
 
-    # Oraliq modda va boblar: "292–298-moddalar" -> "ikki yuz to'qson ikkinchi moddadan ikki yuz to'qson sakkizinchi moddagacha"
+    # Oraliq modda va boblar: "292-298-moddalar" -> "ikki yuz to'qson ikkinchi moddadan ikki yuz to'qson sakkizinchi moddagacha"
     def repl_range(m):
         a, b = int(m.group(1)), int(m.group(2))
         w = m.group(3).lower()
@@ -169,31 +172,36 @@ def prepare_tts_text(md: str) -> str:
             return f"{tartib_son(a)} bobdan {tartib_son(b)} bobgacha"
         if w.startswith("band"):
             return f"{tartib_son(a)} banddan {tartib_son(b)} bandgacha"
+        if w.startswith("qism"):
+            return f"{tartib_son(a)} qismdan {tartib_son(b)} qismgacha"
         if w.startswith("yil"):
             return f"{tartib_son(a)} yildan {tartib_son(b)} yilgacha"
         return f"{tartib_son(a)} dan {tartib_son(b)} gacha {m.group(3)}"
 
     s = re.sub(
-        r"\b(\d{1,6})\s*[–-]\s*(\d{1,6})\s*[-–]?\s*((?:modda|bob|qism|band|yil)[a-z']*)\b",
+        r"\b(\d{1,6})\s*-\s*(\d{1,6})\s*-?\s*((?:modda|bob|qism|band|yil|bo'lim)[a-z']*)\b",
         repl_range,
         s,
         flags=re.I,
     )
 
-    # Tartib sonli huquqiy va kundalik so'zlar: "1-bob", "1- bob", "298-modda", "2026-yil"
+    # Tartib sonli so'zlar (bo'shliq bo'lsa ham, bo'lmasa ham): "1-bob", "1- bob", "298-modda", "1-band"
     s = re.sub(
-        r"\b(\d{1,6})\s*[-–]\s*((?:modda|bob|bo'lim|qism|band|xatboshi|paragraf|yil|oy|kun|son|tartib|daraja|navbat|turkum|bosqich|sinf|kurs|ilova|guruh|toifa|shaxs|tomon|o'rin)[a-z']*)\b",
+        r"\b(\d{1,6})\s*-\s*((?:modda|bob|bo'lim|qism|band|xatboshi|paragraf|yil|oy|kun|son|tartib|daraja|navbat|turkum|bosqich|sinf|kurs|ilova|guruh|toifa|shaxs|tomon|o'rin)[a-z']*)\b",
         lambda m: f"{tartib_son(int(m.group(1)))} {m.group(2)}",
         s,
         flags=re.I,
     )
 
-    # Qolgan barcha chiziqchali tartib sonlar: "1-sonli", "2-xil"
-    s = re.sub(
-        r"\b(\d{1,6})-([A-Za-z'][A-Za-z']*)\b",
-        lambda m: f"{tartib_son(int(m.group(1)))} {m.group(2)}",
-        s,
-    )
+    # Qolgan barcha chiziqchali tartib sonlar: "1-chi", "2-xil", "3-tur"
+    def repl_dash_word(m):
+        n = int(m.group(1))
+        w = m.group(2)
+        if w.lower() in ("chi", "inchi", "nchi"):
+            return tartib_son(n)
+        return f"{tartib_son(n)} {w}"
+
+    s = re.sub(r"\b(\d{1,6})-([A-Za-z'][A-Za-z']*)\b", repl_dash_word, s)
 
     # Qisqartmalarni to'liq o'qish
     s = re.sub(r"\bO'ZRK\b", "O'zbekiston Respublikasi", s)
@@ -229,8 +237,8 @@ def prepare_tts_text(md: str) -> str:
 
     # Qolgan barcha sonlarni sof o'zbek so'ziga o'girish: 100 -> yuz, 1000 -> ming
     s = re.sub(
-        r"\b(\d{1,12})\b",
-        lambda m: son_sozga(int(m.group(1))),
+        r"\d{1,12}",
+        lambda m: son_sozga(int(m.group(0))),
         s,
     )
 
@@ -525,7 +533,7 @@ def ask_groq(prompt: str, context_rows: list):
 def health():
     return {
         "status": "ok",
-        "version": "2.1-uz-ordinals",
+        "version": "2.2-mic-tts-fix",
         "db_exists": os.path.exists(DB_PATH),
         "keys_count": len(load_keys()),
         "edge_tts": edge_tts is not None,
@@ -650,6 +658,7 @@ input,select,textarea{width:100%;padding:12px;border-radius:8px;border:1px solid
 .row input{flex:1}
 button{padding:12px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer}
 button.sec{background:#334155}
+button.listening{background:#dc2626}
 button:disabled{opacity:0.6;cursor:not-allowed}
 .card{background:#020617;border:1px solid #334155;border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:10px}
 .res{background:#1e293b;border-radius:8px;padding:12px;white-space:pre-wrap;line-height:1.5}
@@ -674,7 +683,7 @@ button:disabled{opacity:0.6;cursor:not-allowed}
     <div class="row">
       <input id="q" placeholder="Masalan: kafillik haqida ma'lumot ber" onkeydown="if(event.key==='Enter') sendQ()">
       <button id="sendBtn" onclick="sendQ()">Yuborish</button>
-      <button onclick="voiceQ()" title="Ovozli savol">🎤</button>
+      <button id="micBtn" onclick="voiceQ()" title="Ovozli savol">🎤</button>
     </div>
   </div>
 
@@ -722,7 +731,7 @@ button:disabled{opacity:0.6;cursor:not-allowed}
       <button class="sec" onclick="clearChat()">Suhbat tarixini tozalash</button>
       <div class="info-box">
         <b>Ilova haqida</b><br>
-        Dastur: Advokatingiz AI (v1.0)<br>
+        Dastur: Advokatingiz AI (v2.2)<br>
         Muallif: Hoqon Shukur<br><br>
         <b>Maxfiylik va ogohlantirish</b><br>
         Savol va ariza matnlari faqat javob tayyorlash uchun qayta ishlanadi, uchinchi shaxslarga sotilmaydi. Ilova axborot-huquqiy yordamchi bo‘lib, rasmiy advokatlik xizmatini almashtirmaydi.
@@ -769,7 +778,97 @@ function stopSpeech() {
   }
 }
 
+let activeRec = null;
+let isListening = false;
+let micTimer = null;
+
+function resetMicBtn() {
+  isListening = false;
+  if (micTimer) {
+    clearTimeout(micTimer);
+    micTimer = null;
+  }
+  const mb = document.getElementById('micBtn');
+  if (mb) {
+    mb.textContent = '🎤';
+    mb.classList.remove('listening');
+    mb.title = 'Ovozli savol';
+  }
+}
+
+function stopMic(forceAbort) {
+  if (micTimer) {
+    clearTimeout(micTimer);
+    micTimer = null;
+  }
+  const rec = activeRec;
+  activeRec = null;
+  resetMicBtn();
+  if (rec) {
+    rec.onresult = null;
+    rec.onspeechend = null;
+    rec.onerror = null;
+    rec.onend = null;
+    try {
+      if (forceAbort) rec.abort();
+      else rec.stop();
+    } catch (e) {}
+  }
+}
+
+function voiceQ() {
+  stopSpeech();
+  if (isListening || activeRec) {
+    stopMic(true);
+    return;
+  }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    alert("Brauzer ovozli qidiruvni qo'llamaydi.");
+    return;
+  }
+  const rec = new SR();
+  activeRec = rec;
+  isListening = true;
+  rec.lang = 'uz-UZ';
+  rec.continuous = false;
+  rec.interimResults = false;
+  rec.maxAlternatives = 1;
+
+  const mb = document.getElementById('micBtn');
+  if (mb) {
+    mb.textContent = '⏹';
+    mb.classList.add('listening');
+    mb.title = "Mikrofonni o'chirish";
+  }
+
+  micTimer = setTimeout(() => stopMic(true), 15000);
+
+  rec.onresult = (e) => {
+    const text = (e.results && e.results[0] && e.results[0][0]) ? e.results[0][0].transcript : '';
+    stopMic(false);
+    if (text.trim()) sendQ(text.trim());
+  };
+  rec.onspeechend = () => {
+    try { rec.stop(); } catch (e) {}
+  };
+  rec.onerror = () => stopMic(true);
+  rec.onend = () => {
+    if (activeRec === rec) {
+      activeRec = null;
+      resetMicBtn();
+    }
+  };
+
+  try {
+    rec.start();
+  } catch (e) {
+    stopMic(true);
+  }
+}
+
 async function toggleSpeak(btn, rawText) {
+  stopMic(true);
   if (activeBtn === btn) {
     stopSpeech();
     return;
@@ -916,12 +1015,14 @@ function renderMd(md) {
 
 function clearChat() {
   stopSpeech();
+  stopMic(true);
   document.getElementById('box').innerHTML =
     '<div class="msg ai">Suhbat tozalandi. Yangi huquqiy savolingizni yozishingiz mumkin.</div>';
 }
 
 function showTab(name, btn) {
   stopSpeech();
+  stopMic(true);
   document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.getElementById('tab-' + name).classList.add('active');
@@ -936,6 +1037,8 @@ async function sendQ(custom) {
   if (!q) return;
 
   stopSpeech();
+  stopMic(true);
+
   const uDiv = document.createElement('div');
   uDiv.className = 'msg user';
   uDiv.textContent = q;
@@ -987,19 +1090,6 @@ async function sendQ(custom) {
   } finally {
     btn.disabled = false;
   }
-}
-
-function voiceQ() {
-  stopSpeech();
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    alert("Brauzer ovozli qidiruvni qo'llamaydi.");
-    return;
-  }
-  const rec = new SR();
-  rec.lang = 'uz-UZ';
-  rec.onresult = (e) => sendQ(e.results[0][0].transcript);
-  rec.start();
 }
 
 async function runCalc() {
