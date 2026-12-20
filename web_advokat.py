@@ -31,7 +31,7 @@ STOP_WORDS = {
     "bilan", "kerak", "mumkin", "ekan", "bor", "yoq", "qilib", "qilsam",
     "boladi", "bo", "ladi", "assalomu", "alaykum", "salom", "iltimos",
     "aytib", "tushuntir", "tushuntiring", "yordam", "savol", "qonun",
-    "boyicha", "maslahat"
+    "boyicha", "maslahat", "kechada", "toda", "ket", "ketdim"
 }
 
 SYNONYMS = {
@@ -49,6 +49,14 @@ SYNONYMS = {
     "kredit": ["kredit", "qarz", "bank"],
     "mehnat": ["mehnat", "ish haqi"],
     "jarima": ["jarima", "huquqbuzarlik"],
+    "urish": ["bezorilik", "badanga", "shikast", "zaruriy mudofaa"],
+    "urush": ["bezorilik", "badanga", "shikast", "zaruriy mudofaa"],
+    "bezori": ["bezorilik", "badanga", "shikast", "zaruriy mudofaa"],
+    "bedor": ["bezorilik", "badanga", "shikast", "zaruriy mudofaa"],
+    "janjal": ["bezorilik", "badanga", "shikast", "zaruriy mudofaa"],
+    "kaltak": ["badanga", "shikast", "bezorilik", "zaruriy mudofaa"],
+    "hujum": ["zaruriy mudofaa", "badanga", "shikast", "bezorilik"],
+    "jarohat": ["badanga", "shikast", "zaruriy mudofaa"],
 }
 
 BIRLIK = ["", "bir", "ikki", "uch", "to'rt", "besh", "olti", "yetti", "sakkiz", "to'qqiz"]
@@ -135,6 +143,8 @@ def fix_uzbek_typos(text: str) -> str:
     text = re.sub(r"\bsoliar\b", "solidar", text)
     text = re.sub(r"\bSoliar\b", "Solidar", text)
     text = re.sub(r"\bfarli\b", "farqli", text)
+    text = re.sub(r"\bjazaviy\b", "jinoiy", text)
+    text = re.sub(r"\bJazaviy\b", "Jinoiy", text)
     text = re.sub(r"\bbo['‘’ʻ]yiga\b", "bo‘yicha", text)
     text = re.sub(r"\bbo['‘’ʻ]yida\b", "bo‘yicha", text)
     text = re.sub(r"\bmoshina(ni|ga|ning|si|lar)?\b", r"avtomobil\1", text)
@@ -145,7 +155,10 @@ def fix_uzbek_typos(text: str) -> str:
     text = re.sub(r"\bqonuniy\s+nuqtalar\b", "muhim qoidalar", text, flags=re.I)
     text = re.sub(r"(dalolatnomalarini\s+qayd\s+etish\s+organlarida)\s*\(notariusda\)", r"\1 (FHDYO)", text, flags=re.I)
     text = re.sub(r"\bmol-mol\s+ta['‘’ʻ]minoti\b", "moddiy ta’minoti", text, flags=re.I)
-    text = re.sub(r"\bpolitsiya\b", "ichki ishlar organlari (IIB)", text, flags=re.I)
+    text = re.sub(r"\bPolitsiyaga\s*\(Ichki\s+ishlar\s+organlari\s*[–-]\s*IIB\)", "Ichki ishlar organlariga (IIB)", text, flags=re.I)
+    text = re.sub(r"\bpolitsiyaga\b", "ichki ishlar organlariga (IIB)", text)
+    text = re.sub(r"\bPolitsiyaga\b", "Ichki ishlar organlariga (IIB)", text)
+    text = re.sub(r"\bpolitsiya(ni|ning|da|dan)?\b", r"ichki ishlar organlari\1 (IIB)", text, flags=re.I)
     text = re.sub(r"Moliya,\s*Ijro\s*va\s*Bank\s*ishi", "Majburiy ijro byurosi", text, flags=re.I)
     text = re.sub(r"\bgarnizon(ga|ni|dan|i)?\b", "ish haqidan undiruv", text)
     text = re.sub(r"\bGarnizon(ga|ni|dan|i)?\b", "Ish haqidan undiruv", text)
@@ -234,8 +247,6 @@ def prepare_tts_text(md: str) -> str:
     )
     s = re.sub(r"\d{1,12}", lambda m: son_sozga(int(m.group(0))), s)
 
-    # O'zbekcha oʻ va gʻ harflarini edge-tts to'g'ri o'qishi uchun Unicode \u02bb ga,
-    # tutuq belgisini (ma’lumot, e’tiroz) esa \u2019 ga ajratish
     s = re.sub(r"([OoGg])'", lambda m: m.group(1) + "\u02bb", s)
     s = s.replace("'", "\u2019")
 
@@ -422,7 +433,11 @@ def search_db(query: str, limit: int = 6):
                 pass
 
         wants_cultural = any(x in q_low for x in ("madaniy", "tarix", "yodgorlik", "маданий"))
-        wants_criminal = any(x in q_low for x in ("jinoyat", "qamoq", "tergov", "sudlanuvchi", "жиноят"))
+        wants_criminal = any(x in q_low for x in (
+            "jinoyat", "qamoq", "tergov", "sudlanuvchi", "жиноят",
+            "urish", "urush", "bezori", "bedor", "janjal", "kaltak",
+            "hujum", "jarohat", "shikast", "mudofaa", "firibgar", "ogir"
+        ))
         wants_civil = any(x in q_low for x in ("meros", "voris", "vasiyat", "kafil", "qarz", "kredit", "shartnoma", "ijara", "mulk", "moshina", "mashina", "avtomobil"))
         wants_family = any(x in q_low for x in ("aliment", "nikoh", "ajrim", "ajrash", "oila", "алимент", "никоҳ"))
         wants_labor = any(x in q_low for x in ("ish", "mehnat", "maosh", "tatil", "меҳнат"))
@@ -445,6 +460,8 @@ def search_db(query: str, limit: int = 6):
                     score += 25
                 score += min(full_low.count(w), 6) * 2
 
+            if wants_criminal and ("jinoyat" in k_low or "жиноят" in k_low):
+                score += 35
             if wants_family and ("oila" in k_low or "оила" in k_low):
                 score += 35
             if wants_civil and ("fuqarolik" in k_low or "фуқаролик" in k_low):
@@ -464,6 +481,41 @@ def search_db(query: str, limit: int = 6):
         conn.close()
 
 
+def build_topic_notes(prompt: str) -> str:
+    p = prompt.lower().replace("‘", "'").replace("’", "'").replace("ʻ", "'")
+    notes = []
+    if any(x in p for x in ("ajrim", "ajrash", "nikoh", "aliment", "oila", "farzand", "bola")):
+        notes.append(
+            "- Ajrim (nikohdan ajratish) faqat Oila kodeksi (37–48-moddalar) bilan tartibga solinadi. "
+            "FHDYO organi NOTARIUS EMAS (aslo '(notariusda)' deb yozma). "
+            "Oila kodeksi 46–48-moddalar ajrimni qayd etish va familiya haqida; bolalarning yashash joyi Oila kodeksi 75-modda, aliment 96–105-moddalarda."
+        )
+    if any(x in p for x in ("kafil", "kredit", "mib", "mip", "qarz")):
+        notes.append(
+            "- Kafillik Fuqarolik kodeksi 292–298-moddalarda (regress huquqi — FK 295-modda). "
+            "MIB — 'Majburiy ijro byurosi', faoliyati 'Sud hujjatlari va boshqa organlar hujjatlarini ijro etish to'g'risida'gi Qonun bilan tartibga solinadi (maoshdan ushlab qolish chegarasi 50%)."
+        )
+    if any(x in p for x in ("meros", "voris", "vasiyat")):
+        notes.append(
+            "- Meros Fuqarolik kodeksi 1112–1157-moddalarda (qabul qilish muddati 6 oy). "
+            "Noloyiq merosxo'rni kechirib vasiyatnoma qoldirish faqat meros qoldiruvchi hayotligida qilinadi."
+        )
+    if any(x in p for x in ("moshina", "mashina", "avtomobil", "transport")):
+        notes.append(
+            "- Avtomobilni o'z nomiga o'tkazish: notariusda oldi-sotdi shartnomasi tuziladi, keyin 10 kun ichida YHXX (GAI) da qayta ro'yxatdan o'tkazilib yangi texpasport olinadi."
+        )
+    if any(x in p for x in ("urish", "urush", "bezori", "bedor", "janjal", "kaltak", "hujum", "jarohat", "shikast", "mudofaa", "himoya")):
+        notes.append(
+            "- O'zbekiston Jinoyat kodeksida: zaruriy mudofaa (o'zini himoya qilish) — 37-modda; "
+            "qasddan badanga shikast yetkazish — 104-modda (og'ir), 105-modda (o'rtacha og'ir), 109-modda (yengil); "
+            "bezorilik — 277-modda; zaruriy mudofaa chegarasidan chetga chiqib og'ir shikast yetkazish — 107-modda. "
+            "ASLO 119, 120, 49, 50-moddalarni jarohat yoki mudofaa deb yozma! "
+            "Yetkazilgan moddiy va ma'naviy zararni qoplash Fuqarolik kodeksi 985-modda (ma'naviy zarar 1021–1022-moddalar) bilan tartibga solinadi. "
+            "Bunday holatda avval Ichki ishlar organlariga (IIB — 102) ariza beriladi va sud-tibbiy ekspertiza tayinlanadi."
+        )
+    return "\n".join(notes)
+
+
 def ask_groq(prompt: str, context_rows: list):
     global CACHED_MODELS
     keys = load_keys()
@@ -471,17 +523,17 @@ def ask_groq(prompt: str, context_rows: list):
         return "API kalitlar sozlanmagan. Render Environment Variables bo'limida GROQ_API_KEYS ni tekshiring."
 
     ctx = "\n".join([f"- {r['kodeks']} | {r['modda']}: {r['matn'][:600]}" for r in context_rows])[:4200]
+    topic_notes = build_topic_notes(prompt)
+    topic_block = f"\nMAVZUGA OID ANIQ ESLATMALAR:\n{topic_notes}\n" if topic_notes else ""
+
     sys_msg = (
         "Sen O'zbekiston Respublikasi qonunchiligiga ixtisoslashgan tajribali huquqshunos — Advokatingiz AI yordamchisisan.\n"
         "QAT'IY QOIDALAR:\n"
-        "1. Faqat sof, adabiy va bexato o'zbek tilida (lotin alifbosida) yoz. 'avtomobil' (moshina emas), 'ichki ishlar organlari (IIB)' (politsiya emas), 'ish haqidan undiruv' (garnizon emas), 'moddiy ta'minot' (mol-mol emas), 'o'rnini bosmaydi', 'O'zbekiston Respublikasi' (O'ZRK emas) kabi to'g'ri shakllarni ishlat.\n"
-        "2. O'zbekiston qonunchiligini aslo aralashtirma va to'qima:\n"
-        "   - Ajrim (nikohdan ajratish): faqat Oila kodeksi (37–48-moddalar) bilan tartibga solinadi. FHDYO organi NOTARIUS EMAS — hech qachon FHDYO yoniga '(notariusda)' deb yozma! Oila kodeksi 46–48-moddalar ajrimni qayd etish va familiya haqida bo'lib, ularni bolalarning yashash joyi (Oila kodeksi 75-modda) yoki aliment (Oila kodeksi 96–105-moddalar) bilan aralashtirma.\n"
-        "   - Kafillik va MIB: Kafillik Fuqarolik kodeksi 292–298-moddalar (kafil to'lagan summani qarzdordan qaytarib olish — regress huquqi FK 295-modda). MIB — 'Majburiy ijro byurosi' (aslo 'Moliya, Ijro va Bank ishi' deb yozma!). MIB faoliyati va ish haqidan ushlab qolish (50% chegara) 'Sud hujjatlari va boshqa organlar hujjatlarini ijro etish to'g'risida'gi Qonun bilan tartibga solinadi — hech qachon 'MIB Qonuni' yoki 'garnizon' deb yozma.\n"
-        "   - Meros: FK 1112–1157-moddalar. Noloyiq merosxo'rni kechirib vasiyatnoma qoldirish faqat meros qoldiruvchi hayotligida qilinadi (o'limidan keyin emas).\n"
-        "   - Avtomobilni o'z nomiga o'tkazish: notariusda oldi-sotdi shartnomasi tuziladi, keyin 10 kun ichida YHXX (GAI) da qayta ro'yxatdan o'tkazilib yangi texpasport olinadi.\n"
-        "3. Har bir modda yonida kodeks nomini ham yoz (masalan: Fuqarolik kodeksi 292-modda). Savolga aloqasiz moddalarni qo'shma va 100% aniq bilmagan modda raqamini o'ylab topma.\n"
-        "4. Javobni qisqa, tushunarli sarlavhalar (###) va bandlar bilan yoz. Oxirida rasmiy advokatlik xizmati o'rnini bosmasligini bir jumlada eslat."
+        "1. Faqat sof, adabiy va bexato o'zbek tilida (lotin alifbosida) yoz. Inglizcha so'z va atamalarni qavs ichida ham MUTLAQO yozma (masalan: 'bodily injury', 'self-defence' kabi so'zlarni ishlatma).\n"
+        "2. O'zbekiston atamalarini to'g'ri ishlat: 'Ichki ishlar organlari (IIB)' (politsiya emas), 'jinoiy javobgarlik' (jazaviy emas), 'ish haqidan undiruv' (garnizon emas), 'avtomobil' (moshina emas), 'o'rnini bosmaydi', 'O'zbekiston Respublikasi' (O'ZRK emas).\n"
+        "3. MODDA RAQAMLARI BO'YICHA QAT'IY TAQIQ: Faqat berilgan baza ma'lumotlari yoki quyidagi eslatmalarda ko'rsatilgan aniq O'zbekiston modda raqamlarini yoz. 100% ishonching bo'lmagan yoki bazada yo'q modda raqamini ASLO o'ylab topma — shunchaki kodeks nomini yoz. Savolga aloqasiz moddalarni qo'shma.\n"
+        f"{topic_block}"
+        "4. Har bir modda yonida kodeks nomini ham yoz. Javobni qisqa, tushunarli sarlavhalar (###) va bandlar bilan tuz. Oxirida rasmiy advokatlik xizmati o'rnini bosmasligini bir jumlada eslat."
     )
     user_msg = f"Baza ma'lumotlari:\n{ctx or 'Mos modda topilmadi'}\n\nSavol: {clean_text(prompt)}"
 
@@ -531,7 +583,7 @@ def ask_groq(prompt: str, context_rows: list):
 def health():
     return {
         "status": "ok",
-        "version": "1.2-fast-uz-tts",
+        "version": "1.3-top-bar-legal-fix",
         "db_exists": os.path.exists(DB_PATH),
         "keys_count": len(load_keys()),
         "edge_tts": edge_tts is not None,
@@ -638,10 +690,15 @@ header{padding:14px 16px;background:#1e293b;font-weight:700;border-bottom:1px so
 .tabs{display:flex;gap:6px;padding:10px 12px 0;max-width:780px;margin:auto}
 .tab{flex:1;padding:10px 6px;border:1px solid #334155;border-radius:8px;background:#1e293b;color:#cbd5e1;font-weight:600;font-size:13px;cursor:pointer}
 .tab.active{background:#2563eb;border-color:#2563eb;color:#fff}
-main{padding:12px 12px 18px;max-width:780px;margin:auto}
+main{padding:10px 12px 18px;max-width:780px;margin:auto}
 .panel{display:none}
 .panel.active{display:block}
-#box{background:#020617;border:1px solid #334155;border-radius:12px;padding:12px;height:60vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.chat-bar{display:flex;gap:8px;justify-content:space-between;align-items:center;margin-bottom:8px}
+.bar-btn{flex:1;padding:9px 12px;font-size:13px;border-radius:8px;background:#1e293b;border:1px solid #334155;color:#e2e8f0;font-weight:600;cursor:pointer}
+.bar-btn.new-chat{background:#0f766e;border-color:#0f766e;color:#fff}
+.bar-btn.playing{background:#dc2626;border-color:#dc2626;color:#fff}
+.bar-btn:disabled{opacity:0.45;cursor:not-allowed}
+#box{background:#020617;border:1px solid #334155;border-radius:12px;padding:12px;height:56vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
 .msg{max-width:92%;padding:12px 14px;border-radius:12px;line-height:1.65;font-size:14.5px;word-wrap:break-word}
 .msg.user{align-self:flex-end;background:#2563eb;color:#fff;border-bottom-right-radius:4px}
 .msg.ai{align-self:flex-start;background:#111c33;border:1px solid #1e293b;color:#e2e8f0;border-bottom-left-radius:4px;width:96%}
@@ -656,7 +713,7 @@ main{padding:12px 12px 18px;max-width:780px;margin:auto}
 .msg.ai table{width:100%;border-collapse:collapse;font-size:13.5px}
 .msg.ai th,.msg.ai td{border:1px solid #334155;padding:7px 9px;text-align:left}
 .msg.ai th{background:#1e293b;color:#93c5fd}
-.msg-actions{display:flex;gap:8px;margin-top:10px;padding-top:8px;border-top:1px solid #1e293b;flex-wrap:wrap}
+.msg-actions{display:flex;gap:8px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #1e293b;flex-wrap:wrap}
 .act-btn{padding:6px 12px;font-size:12.5px;border-radius:7px;background:#1e293b;border:1px solid #334155;color:#e2e8f0;cursor:pointer;font-weight:600}
 .act-btn.playing{background:#dc2626;border-color:#dc2626;color:#fff}
 .row{display:flex;gap:8px;margin-top:10px}
@@ -682,11 +739,15 @@ button:disabled{opacity:0.6;cursor:not-allowed}
 </div>
 <main>
   <div id="tab-chat" class="panel active">
+    <div class="chat-bar">
+      <button id="topSpeakBtn" class="bar-btn" onclick="speakLatest()" disabled>🔊 Eshitish</button>
+      <button class="bar-btn new-chat" onclick="newChat()">➕ Yangi suhbat</button>
+    </div>
     <div id="box">
-      <div class="msg ai">Assalomu alaykum! Huquqiy savolingizni yozing yoki mikrofon orqali ayting. Javobni sof o‘zbekcha ovozda eshitish uchun uning ostidagi <b>🔊 Eshitish</b> tugmasini bosing.</div>
+      <div class="msg ai">Assalomu alaykum! Huquqiy savolingizni yozing yoki mikrofon orqali ayting. Javobni eshitish uchun yuqoridagi <b>🔊 Eshitish</b> tugmasini, yangi savolga o‘tish uchun esa <b>➕ Yangi suhbat</b> tugmasini bosing.</div>
     </div>
     <div class="row">
-      <input id="q" placeholder="Masalan: kafillik haqida ma'lumot ber" onkeydown="if(event.key==='Enter') sendQ()">
+      <input id="q" placeholder="Huquqiy savolingizni yozing..." onkeydown="if(event.key==='Enter') sendQ()">
       <button id="sendBtn" onclick="sendQ()">Yuborish</button>
       <button onclick="voiceQ()" title="Ovozli savol">🎤</button>
     </div>
@@ -736,7 +797,7 @@ button:disabled{opacity:0.6;cursor:not-allowed}
       <button class="sec" onclick="clearChat()">Suhbat tarixini tozalash</button>
       <div class="info-box">
         <b>Ilova haqida</b><br>
-        Dastur: Advokatingiz AI (v1.2)<br>
+        Dastur: Advokatingiz AI (v1.3)<br>
         Muallif: Hoqon Shukur<br><br>
         <b>Maxfiylik va ogohlantirish</b><br>
         Savol va ariza matnlari faqat javob tayyorlash uchun qayta ishlanadi, uchinchi shaxslarga sotilmaydi. Ilova axborot-huquqiy yordamchi bo‘lib, rasmiy advokatlik xizmatini almashtirmaydi.
@@ -749,6 +810,7 @@ button:disabled{opacity:0.6;cursor:not-allowed}
 <script>
 const voiceSel = document.getElementById('voiceSel');
 const rateSel = document.getElementById('rateSel');
+const topSpeakBtn = document.getElementById('topSpeakBtn');
 voiceSel.value = localStorage.getItem('adv_voice') || 'uz-UZ-SardorNeural';
 rateSel.value = localStorage.getItem('adv_rate') || '+0%';
 
@@ -764,6 +826,7 @@ let currentAudioUrl = null;
 let ttsAbort = null;
 let playSession = 0;
 let activeResolve = null;
+let lastAiText = '';
 
 function stopSpeech() {
   playSession++;
@@ -789,6 +852,22 @@ function stopSpeech() {
     activeBtn.classList.remove('playing');
     activeBtn = null;
   }
+}
+
+function speakLatest() {
+  if (!lastAiText) return;
+  toggleSpeak(topSpeakBtn, lastAiText);
+}
+
+function newChat() {
+  stopSpeech();
+  lastAiText = '';
+  topSpeakBtn.disabled = true;
+  document.getElementById('box').innerHTML =
+    '<div class="msg ai">Yangi suhbat ochildi. Yangi huquqiy savolingizni yozing yoki mikrofon orqali ayting.</div>';
+  const qEl = document.getElementById('q');
+  qEl.value = '';
+  qEl.focus();
 }
 
 function splitTtsChunks(text) {
@@ -928,6 +1007,7 @@ function renderMd(md) {
   let html = '';
   let inUl = false;
   let inOl = false;
+  let olCounter = 0;
   let i = 0;
 
   function closeLists() {
@@ -946,6 +1026,7 @@ function renderMd(md) {
 
     if (/^[-*_]{3,}$/.test(line)) {
       closeLists();
+      olCounter = 0;
       html += '<hr>';
       i++;
       continue;
@@ -953,6 +1034,7 @@ function renderMd(md) {
 
     if (line.startsWith('|') && i + 1 < lines.length && /^\|?[\s:-]+\|/.test(lines[i + 1].trim())) {
       closeLists();
+      olCounter = 0;
       const headCells = line.split('|').map(c => c.trim()).filter(Boolean);
       html += '<div class="tbl-wrap"><table><thead><tr>' + headCells.map(c => '<th>' + inlineMd(c) + '</th>').join('') + '</tr></thead><tbody>';
       i += 2;
@@ -967,6 +1049,7 @@ function renderMd(md) {
 
     if (/^#{1,4}\s+/.test(line)) {
       closeLists();
+      olCounter = 0;
       html += '<h4>' + inlineMd(line.replace(/^#{1,4}\s+/, '')) + '</h4>';
       i++;
       continue;
@@ -987,10 +1070,14 @@ function renderMd(md) {
       continue;
     }
 
-    if (/^\d+\.\s+/.test(line)) {
+    const olMatch = line.match(/^(\d+)\.\s+(.*)$/);
+    if (olMatch) {
       if (inUl) { html += '</ul>'; inUl = false; }
-      if (!inOl) { html += '<ol>'; inOl = true; }
-      html += '<li>' + inlineMd(line.replace(/^\d+\.\s+/, '')) + '</li>';
+      const rawNum = parseInt(olMatch[1], 10);
+      const num = (rawNum === 1 && olCounter > 0) ? (olCounter + 1) : rawNum;
+      if (!inOl) { html += '<ol start="' + num + '">'; inOl = true; }
+      olCounter = num;
+      html += '<li>' + inlineMd(olMatch[2]) + '</li>';
       i++;
       continue;
     }
@@ -1004,9 +1091,7 @@ function renderMd(md) {
 }
 
 function clearChat() {
-  stopSpeech();
-  document.getElementById('box').innerHTML =
-    '<div class="msg ai">Suhbat tozalandi. Yangi huquqiy savolingizni yozishingiz mumkin.</div>';
+  newChat();
 }
 
 function showTab(name, btn) {
@@ -1047,7 +1132,8 @@ async function sendQ(custom) {
     });
     const d = await r.json();
     const javob = d.javob || d.detail || 'Xatolik yuz berdi.';
-    aDiv.innerHTML = renderMd(javob);
+    lastAiText = javob;
+    topSpeakBtn.disabled = false;
 
     const actions = document.createElement('div');
     actions.className = 'msg-actions';
@@ -1068,7 +1154,13 @@ async function sendQ(custom) {
 
     actions.appendChild(speakBtn);
     actions.appendChild(copyBtn);
+
+    const bodyDiv = document.createElement('div');
+    bodyDiv.innerHTML = renderMd(javob);
+
+    aDiv.innerHTML = '';
     aDiv.appendChild(actions);
+    aDiv.appendChild(bodyDiv);
 
     aDiv.scrollIntoView({behavior: 'smooth', block: 'start'});
   } catch (err) {
