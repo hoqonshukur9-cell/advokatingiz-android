@@ -25,11 +25,12 @@ app = FastAPI(title="Advokatingiz AI API")
 CACHED_MODELS = []
 
 STOP_WORDS = {
-    "menga", "haqida", "togrisida", "to", "grisida", "malumot", "ma", "lumot",
-    "ber", "bering", "nima", "qanday", "qanaqa", "uchun", "bilan", "kerak",
-    "mumkin", "ekan", "bor", "yoq", "qilib", "qilsam", "boladi", "bo", "ladi",
-    "assalomu", "alaykum", "salom", "iltimos", "aytib", "tushuntir",
-    "tushuntiring", "yordam", "savol", "qonun", "boyicha"
+    "menga", "haqida", "togrisida", "to", "grisida", "malumot", "malumotlar",
+    "ma", "lumot", "ber", "bering", "nima", "qanday", "qanaqa", "uchun",
+    "bilan", "kerak", "mumkin", "ekan", "bor", "yoq", "qilib", "qilsam",
+    "boladi", "bo", "ladi", "assalomu", "alaykum", "salom", "iltimos",
+    "aytib", "tushuntir", "tushuntiring", "yordam", "savol", "qonun",
+    "boyicha", "maslahat", "edim", "uni", "olaman", "olgan"
 }
 
 SYNONYMS = {
@@ -38,11 +39,70 @@ SYNONYMS = {
     "vasiyat": ["vorislik", "meros"],
     "kafil": ["kafillik", "kafil"],
     "aliment": ["aliment"],
-    "ajrim": ["nikoh", "ajrashish"],
+    "ajrim": ["nikohdan ajratish", "ajratish", "nikoh", "tugatilishi"],
+    "ajrash": ["nikohdan ajratish", "ajratish", "nikoh"],
+    "moshina": ["avtomobil", "transport", "oldi-sotdi", "notarius"],
+    "mashina": ["avtomobil", "transport", "oldi-sotdi", "notarius"],
+    "avtomobil": ["transport", "oldi-sotdi", "notarius"],
     "kredit": ["kredit", "qarz", "bank"],
     "mehnat": ["mehnat", "ish haqi"],
     "jarima": ["jarima", "huquqbuzarlik"],
 }
+
+BIRLIK = ["", "bir", "ikki", "uch", "to'rt", "besh", "olti", "yetti", "sakkiz", "to'qqiz"]
+ONLIK = ["", "o'n", "yigirma", "o'ttiz", "qirq", "ellik", "oltmish", "yetmish", "sakson", "to'qson"]
+
+
+def _uch_xona(n: int) -> str:
+    parts = []
+    yuz = n // 100
+    qol = n % 100
+    if yuz == 1:
+        parts.append("yuz")
+    elif yuz > 1:
+        parts.append(f"{BIRLIK[yuz]} yuz")
+    on = qol // 10
+    bir = qol % 10
+    if on > 0:
+        parts.append(ONLIK[on])
+    if bir > 0:
+        parts.append(BIRLIK[bir])
+    return " ".join(parts)
+
+
+def son_sozga(n: int) -> str:
+    if n < 0:
+        return "minus " + son_sozga(-n)
+    if n == 0:
+        return "nol"
+    parts = []
+    milliard = n // 1_000_000_000
+    n %= 1_000_000_000
+    million = n // 1_000_000
+    n %= 1_000_000
+    ming = n // 1_000
+    n %= 1_000
+
+    if milliard:
+        parts.append(f"{_uch_xona(milliard)} milliard")
+    if million:
+        parts.append(f"{_uch_xona(million)} million")
+    if ming == 1:
+        parts.append("ming")
+    elif ming > 1:
+        parts.append(f"{_uch_xona(ming)} ming")
+    if n:
+        parts.append(_uch_xona(n))
+    return " ".join(parts)
+
+
+def tartib_son(n: int) -> str:
+    if n <= 0:
+        return son_sozga(n)
+    s = son_sozga(n)
+    if s.endswith(("a", "e", "i", "o", "u", "o'")):
+        return s + "nchi"
+    return s + "inchi"
 
 
 def lat_to_cyr(word: str) -> str:
@@ -72,6 +132,9 @@ def fix_uzbek_typos(text: str) -> str:
     text = re.sub(r"\bfarli\b", "farqli", text)
     text = re.sub(r"\bbo['‘’ʻ]yiga\b", "bo‘yicha", text)
     text = re.sub(r"\bbo['‘’ʻ]yida\b", "bo‘yicha", text)
+    text = re.sub(r"\bmoshina(ni|ga|ning|si|lar)?\b", r"avtomobil\1", text)
+    text = re.sub(r"\bMoshina(ni|ga|ning|si|lar)?\b", r"Avtomobil\1", text)
+    text = re.sub(r"o['‘’ʻ]rniga\s+qo['‘’ʻ]ya\s+olmaydi", "o‘rnini bosmaydi", text, flags=re.I)
     text = re.sub(r"\bkreditorga\s+huquqlar\b", "kreditorning huquqlari", text, flags=re.I)
     text = re.sub(r"\bKreditorga\s*\(kafillik\s+oluvchi\)", "Kreditor (kafillik oluvchi)", text)
     text = re.sub(r"\bqonuniy\s+nuqtalar\b", "muhim qoidalar", text, flags=re.I)
@@ -87,9 +150,52 @@ def prepare_tts_text(md: str) -> str:
     s = re.sub(r"^\s*[-*_]{3,}\s*$", " ", s, flags=re.M)
     s = re.sub(r"^\s*\|?[\s:-]+\|[\s|:-]*$", " ", s, flags=re.M)
     s = s.replace("|", ", ")
-    s = re.sub(r"[#*>~]", " ", s)
-    s = re.sub(r"^\s*(\d+)\.\s+", r"\1-band. ", s, flags=re.M)
-    s = re.sub(r"(\d+)\s*[–-]\s*(\d+)\s*-?\s*modda(lar)?", r"\1-moddadan \2-moddagacha", s, flags=re.I)
+    s = re.sub(r"[#*>~_]", " ", s)
+
+    # Ro'yxat boshidagi raqamlar: "1. Ariza" -> "birinchi band. Ariza"
+    s = re.sub(
+        r"(?m)^\s*(\d{1,3})\.\s+",
+        lambda m: f"{tartib_son(int(m.group(1)))} band. ",
+        s,
+    )
+
+    # Oraliq modda va boblar: "292–298-moddalar" -> "ikki yuz to'qson ikkinchi moddadan ikki yuz to'qson sakkizinchi moddagacha"
+    def repl_range(m):
+        a, b = int(m.group(1)), int(m.group(2))
+        w = m.group(3).lower()
+        if w.startswith("modda"):
+            return f"{tartib_son(a)} moddadan {tartib_son(b)} moddagacha"
+        if w.startswith("bob"):
+            return f"{tartib_son(a)} bobdan {tartib_son(b)} bobgacha"
+        if w.startswith("band"):
+            return f"{tartib_son(a)} banddan {tartib_son(b)} bandgacha"
+        if w.startswith("yil"):
+            return f"{tartib_son(a)} yildan {tartib_son(b)} yilgacha"
+        return f"{tartib_son(a)} dan {tartib_son(b)} gacha {m.group(3)}"
+
+    s = re.sub(
+        r"\b(\d{1,6})\s*[–-]\s*(\d{1,6})\s*[-–]?\s*((?:modda|bob|qism|band|yil)[a-z']*)\b",
+        repl_range,
+        s,
+        flags=re.I,
+    )
+
+    # Tartib sonli huquqiy va kundalik so'zlar: "1-bob", "1- bob", "298-modda", "2026-yil"
+    s = re.sub(
+        r"\b(\d{1,6})\s*[-–]\s*((?:modda|bob|bo'lim|qism|band|xatboshi|paragraf|yil|oy|kun|son|tartib|daraja|navbat|turkum|bosqich|sinf|kurs|ilova|guruh|toifa|shaxs|tomon|o'rin)[a-z']*)\b",
+        lambda m: f"{tartib_son(int(m.group(1)))} {m.group(2)}",
+        s,
+        flags=re.I,
+    )
+
+    # Qolgan barcha chiziqchali tartib sonlar: "1-sonli", "2-xil"
+    s = re.sub(
+        r"\b(\d{1,6})-([A-Za-z'][A-Za-z']*)\b",
+        lambda m: f"{tartib_son(int(m.group(1)))} {m.group(2)}",
+        s,
+    )
+
+    # Qisqartmalarni to'liq o'qish
     s = re.sub(r"\bO'ZRK\b", "O'zbekiston Respublikasi", s)
     s = re.sub(r"\bO'zR\b", "O'zbekiston Respublikasi", s)
     s = re.sub(r"\bFK\b", "Fuqarolik kodeksi", s)
@@ -99,15 +205,40 @@ def prepare_tts_text(md: str) -> str:
     s = re.sub(r"\bMK\b", "Mehnat kodeksi", s)
     s = re.sub(r"\bMJtK\b", "Ma'muriy javobgarlik to'g'risidagi kodeks", s)
     s = re.sub(r"\bMIB\b", "Majburiy ijro byurosi", s)
+    s = re.sub(r"\bFHDYO\b", "Fuqarolik holati dalolatnomalarini yozish organi", s)
+    s = re.sub(r"\bYHXX\b", "Yo'l harakati xavfsizligi xizmati", s)
+    s = re.sub(r"\bDYHXX\b", "Davlat yo'l harakati xavfsizligi xizmati", s)
     s = re.sub(r"\bF\.I\.Sh\.?", "familiya, ism, sharif", s)
     s = re.sub(r"\bva\s+b\.", "va boshqalar", s)
     s = re.sub(r"\bva\s+h\.k\.", "va hokazo", s)
     s = s.replace("%", " foiz")
+
+    # Minglik ajratkichli sonlarni birlashtirish: "100 000" -> "100000"
+    s = re.sub(
+        r"\b(\d{1,3}(?:[\s,]\d{3})+)\b",
+        lambda m: m.group(1).replace(" ", "").replace(",", ""),
+        s,
+    )
+
+    # Kasr sonlar: "1.5" -> "bir butun besh"
+    s = re.sub(
+        r"\b(\d{1,6})[.,](\d{1,2})\b",
+        lambda m: f"{son_sozga(int(m.group(1)))} butun {son_sozga(int(m.group(2)))}",
+        s,
+    )
+
+    # Qolgan barcha sonlarni sof o'zbek so'ziga o'girish: 100 -> yuz, 1000 -> ming
+    s = re.sub(
+        r"\b(\d{1,12})\b",
+        lambda m: son_sozga(int(m.group(1))),
+        s,
+    )
+
     s = re.sub(r"\n+", ". ", s)
     s = re.sub(r",\s*,+", ", ", s)
     s = re.sub(r"\.\s*\.", ".", s)
     s = re.sub(r"\s+", " ", s).strip()
-    return s[:3500]
+    return s[:4000]
 
 
 def load_keys():
@@ -222,7 +353,7 @@ def search_db(query: str, limit: int = 6):
                         if v not in expanded:
                             expanded.append(v)
         for w in list(expanded):
-            if re.match(r"^[a-z]+$", w):
+            if re.match(r"^[a-z\s-]+$", w):
                 cw = lat_to_cyr(w)
                 if cw and cw not in expanded:
                     expanded.append(cw)
@@ -245,7 +376,6 @@ def search_db(query: str, limit: int = 6):
                     seen.add(key)
                     raw_rows.append(r)
 
-        # 1. Avval modda sarlavhasidan aniq qidirish (eng muhim bosqich)
         terms = expanded[:6]
         title_conds = " OR ".join(["modda LIKE ?"] * len(terms))
         try:
@@ -257,7 +387,6 @@ def search_db(query: str, limit: int = 6):
         except Exception:
             pass
 
-        # 2. FTS bo'yicha eng mos qatorlar
         if fts_table:
             fts_q = " OR ".join(f'"{w}"' for w in expanded[:8])
             try:
@@ -276,7 +405,6 @@ def search_db(query: str, limit: int = 6):
                 except Exception:
                     pass
 
-        # 3. Agar hali kam bo'lsa matn bo'yicha LIKE qidiruv
         if len(raw_rows) < 6:
             body_conds = " OR ".join(["matn LIKE ?"] * len(terms))
             try:
@@ -290,8 +418,8 @@ def search_db(query: str, limit: int = 6):
 
         wants_cultural = any(x in q_low for x in ("madaniy", "tarix", "yodgorlik", "маданий"))
         wants_criminal = any(x in q_low for x in ("jinoyat", "qamoq", "tergov", "sudlanuvchi", "жиноят"))
-        wants_civil = any(x in q_low for x in ("meros", "voris", "vasiyat", "kafil", "qarz", "kredit", "shartnoma", "ijara", "mulk"))
-        wants_family = any(x in q_low for x in ("aliment", "nikoh", "ajrim", "ajrash", "oila", "алимент"))
+        wants_civil = any(x in q_low for x in ("meros", "voris", "vasiyat", "kafil", "qarz", "kredit", "shartnoma", "ijara", "mulk", "moshina", "mashina", "avtomobil"))
+        wants_family = any(x in q_low for x in ("aliment", "nikoh", "ajrim", "ajrash", "oila", "алимент", "никоҳ"))
         wants_labor = any(x in q_low for x in ("ish", "mehnat", "maosh", "tatil", "меҳнат"))
 
         scored = []
@@ -312,14 +440,14 @@ def search_db(query: str, limit: int = 6):
                     score += 25
                 score += min(full_low.count(w), 6) * 2
 
+            if wants_family and ("oila" in k_low or "оила" in k_low):
+                score += 35
             if wants_civil and ("fuqarolik" in k_low or "фуқаролик" in k_low):
                 score += 20
-            if wants_family and ("oila" in k_low or "оила" in k_low):
-                score += 20
             if wants_labor and ("mehnat" in k_low or "меҳнат" in k_low):
-                score += 20
-            if wants_civil and not wants_criminal and ("jinoyat" in k_low or "жиноят" in k_low):
-                score -= 10
+                score += 25
+            if (wants_civil or wants_family) and not wants_criminal and ("jinoyat" in k_low or "жиноят" in k_low):
+                score -= 15
 
             scored.append((score, {"kodeks": kodeks, "modda": modda, "matn": matn[:950]}))
 
@@ -341,10 +469,13 @@ def ask_groq(prompt: str, context_rows: list):
     sys_msg = (
         "Sen O'zbekiston Respublikasi qonunchiligiga ixtisoslashgan tajribali huquqshunos — Advokatingiz AI yordamchisisan.\n"
         "QAT'IY QOIDALAR:\n"
-        "1. Faqat sof, adabiy va bexato o'zbek tilida (lotin alifbosida) yoz. Grammatik va mantiqiy xatolar qilma ('kreditor', 'kafil', 'qarzdor', 'bo'yicha', 'solidar', 'subsidiar', 'O'zbekiston Respublikasi' kabi to'g'ri shakllarni ishlat; 'O'ZRK' deb yozma).\n"
-        "2. Huquqiy tushunchalarni aslo aralashtirma! Masalan: Fuqarolik kodeksidagi kafillik (292–298-moddalar) — bu kafilning qarzdor majburiyati uchun kreditor oldida javob berish majburiyati bo'lib, u garov yoki ipoteka EMAS ('mulkiy kafillik' degan noto'g'ri atamani ishlatma).\n"
-        "3. Berilgan baza ma'lumotlaridan faqat savolga bevosita tegishli kodeks va modda raqamlarini keltir. Agar bazadan mavzuga aloqasiz modda (masalan, kafillik savoliga yuridik shaxsni qayta tashkil etish — FK 52-modda) tushib qolsa, uni MUTLAQO ishlatma va tilga olma. 100% ishonching bo'lmagan modda raqamini o'ylab topma.\n"
-        "4. Javobni qisqa, tushunarli sarlavhalar (###) va bandlar bilan yoz. Oxirida rasmiy advokatlik xizmati emasligini bir jumlada eslat."
+        "1. Faqat sof, adabiy va bexato o'zbek tilida (lotin alifbosida) yoz. So'zlarni buzma: 'avtomobil' (moshina emas), 'bekor qilinadi' (yo'q qilish/yopiladi emas), 'o'rnini bosmaydi' (o'rniga qo'ya olmaydi emas), 'O'zbekiston Respublikasi' (O'ZRK emas).\n"
+        "2. O'zbekiston amaliyoti va qonunlarini ASLO adashtirma:\n"
+        "   - Nikohdan ajratish (ajrim): faqat Oila kodeksi (37–48-moddalar) bilan tartibga solinadi (Fuqarolik kodeksi EMAS!). O'zbekistonda ajrim notarius orqali QILINMAYDI — faqat FHDYO (o'zaro rozilik bo'lib, voyaga yetmagan farzand va mulk nizosi bo'lmasa) yoki sud orqali amalga oshiriladi. Aliment majburiyati ajrim bilan tugamaydi.\n"
+        "   - Kafillik: Fuqarolik kodeksi 292–298-moddalar. Kafillikni bank kafolati (FK 299–310-moddalar, prinsipal) yoki garov/ipoteka bilan aralashtirma.\n"
+        "   - Avtomobilni o'z nomiga o'tkazish: avval notariusda oldi-sotdi shartnomasi rasmiylashtiriladi (qarz/taqiq yo'qligi tekshiriladi), so'ng 10 kun ichida YHXX (GAI) da qayta ro'yxatdan o'tkazilib yangi qayd etish guvohnomasi (texpasport) olinadi.\n"
+        "3. Modda raqamini yozganda albatta uning kodeks nomini ham qo'shib yoz (masalan: Fuqarolik kodeksi 292-modda). Baza ma'lumotlaridan mavzuga aloqasiz moddalar tushib qolsa, ularni MUTLAQO ishlatma. 100% aniq bilmagan modda raqamini to'qima.\n"
+        "4. Javobni aniq sarlavhalar (###) va tushunarli bandlar bilan yoz. Oxirida bu javob rasmiy advokatlik xizmati o'rnini bosmasligini bir jumlada eslat."
     )
     user_msg = f"Baza ma'lumotlari:\n{ctx or 'Mos modda topilmadi'}\n\nSavol: {clean_text(prompt)}"
 
@@ -394,7 +525,7 @@ def ask_groq(prompt: str, context_rows: list):
 def health():
     return {
         "status": "ok",
-        "version": "2.0-edge-tts",
+        "version": "2.1-uz-ordinals",
         "db_exists": os.path.exists(DB_PATH),
         "keys_count": len(load_keys()),
         "edge_tts": edge_tts is not None,
