@@ -25,23 +25,23 @@ app = FastAPI(title="Advokatingiz AI API")
 CACHED_MODELS = []
 
 STOP_WORDS = {
-    "menga", "haqida", "malumot", "ma", "lumot", "ber", "bering",
-    "nima", "qanday", "qanaqa", "uchun", "bilan", "kerak", "mumkin",
-    "ekan", "bor", "yoq", "qilib", "qilsam", "boladi", "bo", "ladi",
+    "menga", "haqida", "togrisida", "to", "grisida", "malumot", "ma", "lumot",
+    "ber", "bering", "nima", "qanday", "qanaqa", "uchun", "bilan", "kerak",
+    "mumkin", "ekan", "bor", "yoq", "qilib", "qilsam", "boladi", "bo", "ladi",
     "assalomu", "alaykum", "salom", "iltimos", "aytib", "tushuntir",
-    "tushuntiring", "yordam", "savol", "qonun", "bo'yicha", "boyicha"
+    "tushuntiring", "yordam", "savol", "qonun", "boyicha"
 }
 
 SYNONYMS = {
-    "meros": ["vorislik", "vasiyat", "merosxo"],
+    "meros": ["vorislik", "vasiyat", "meros"],
     "voris": ["vorislik", "meros", "vasiyat"],
     "vasiyat": ["vorislik", "meros"],
-    "kafil": ["kafillik", "kafil", "majburiyat", "kreditor", "qarzdor"],
-    "aliment": ["aliment", "ota-ona", "farzand", "taminot"],
-    "ajrim": ["nikoh", "ajrashish", "bekor"],
-    "kredit": ["qarz", "kredit", "bank", "garov"],
-    "ish": ["mehnat", "ish haqi", "shartnoma", "bo'shatish"],
-    "jarima": ["ma'muriy", "jarima", "huquqbuzarlik"],
+    "kafil": ["kafillik", "kafil"],
+    "aliment": ["aliment"],
+    "ajrim": ["nikoh", "ajrashish"],
+    "kredit": ["kredit", "qarz", "bank"],
+    "mehnat": ["mehnat", "ish haqi"],
+    "jarima": ["jarima", "huquqbuzarlik"],
 }
 
 
@@ -66,11 +66,15 @@ def clean_text(s: str) -> str:
 
 def fix_uzbek_typos(text: str) -> str:
     text = re.sub(r"\bAssalay\s+alaykum\b", "Assalomu alaykum", text, flags=re.I)
+    text = re.sub(r"\bO['‘’ʻ]?ZRK\b", "O‘zbekiston Respublikasi", text)
     text = re.sub(r"\bsoliar\b", "solidar", text)
     text = re.sub(r"\bSoliar\b", "Solidar", text)
     text = re.sub(r"\bfarli\b", "farqli", text)
     text = re.sub(r"\bbo['‘’ʻ]yiga\b", "bo‘yicha", text)
     text = re.sub(r"\bbo['‘’ʻ]yida\b", "bo‘yicha", text)
+    text = re.sub(r"\bkreditorga\s+huquqlar\b", "kreditorning huquqlari", text, flags=re.I)
+    text = re.sub(r"\bKreditorga\s*\(kafillik\s+oluvchi\)", "Kreditor (kafillik oluvchi)", text)
+    text = re.sub(r"\bqonuniy\s+nuqtalar\b", "muhim qoidalar", text, flags=re.I)
     if "kafil" in text.lower():
         text = re.sub(r"\bkamil(ning|dan|ga|ni|lar)?\b", r"kafil\1", text)
         text = re.sub(r"\bKamil(ning|dan|ga|ni|lar)?\b", r"Kafil\1", text)
@@ -81,9 +85,12 @@ def prepare_tts_text(md: str) -> str:
     s = str(md or "")
     s = s.replace("‘", "'").replace("’", "'").replace("ʻ", "'").replace("`", "'")
     s = re.sub(r"^\s*[-*_]{3,}\s*$", " ", s, flags=re.M)
-    s = re.sub(r"[#*>~|]", " ", s)
+    s = re.sub(r"^\s*\|?[\s:-]+\|[\s|:-]*$", " ", s, flags=re.M)
+    s = s.replace("|", ", ")
+    s = re.sub(r"[#*>~]", " ", s)
     s = re.sub(r"^\s*(\d+)\.\s+", r"\1-band. ", s, flags=re.M)
-    s = re.sub(r"(\d+)\s*[–-]\s*(\d+)\s*-?\s*modda(lar)?", r"\1 dan \2 gacha moddalar", s, flags=re.I)
+    s = re.sub(r"(\d+)\s*[–-]\s*(\d+)\s*-?\s*modda(lar)?", r"\1-moddadan \2-moddagacha", s, flags=re.I)
+    s = re.sub(r"\bO'ZRK\b", "O'zbekiston Respublikasi", s)
     s = re.sub(r"\bO'zR\b", "O'zbekiston Respublikasi", s)
     s = re.sub(r"\bFK\b", "Fuqarolik kodeksi", s)
     s = re.sub(r"\bJK\b", "Jinoyat kodeksi", s)
@@ -97,6 +104,7 @@ def prepare_tts_text(md: str) -> str:
     s = re.sub(r"\bva\s+h\.k\.", "va hokazo", s)
     s = s.replace("%", " foiz")
     s = re.sub(r"\n+", ". ", s)
+    s = re.sub(r",\s*,+", ", ", s)
     s = re.sub(r"\.\s*\.", ".", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s[:3500]
@@ -195,8 +203,7 @@ def search_db(query: str, limit: int = 6):
         return []
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
-    candidates = []
-    q_low = query.lower()
+    q_low = query.lower().replace("‘", "'").replace("’", "'").replace("ʻ", "'")
     try:
         base_words = [
             w for w in re.findall(r"[0-9A-Za-zА-Яа-яЎўҚқҒғҲҳ]+", q_low)
@@ -222,63 +229,99 @@ def search_db(query: str, limit: int = 6):
 
         cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
         tables = [r[0] for r in cur.fetchall()]
-        table = "qonunlar_fts" if "qonunlar_fts" in tables else ("qonunlar" if "qonunlar" in tables else (tables[0] if tables else None))
-        if not table or not expanded:
+        base_table = "qonunlar" if "qonunlar" in tables else (tables[0] if tables else None)
+        fts_table = "qonunlar_fts" if "qonunlar_fts" in tables else None
+        src_table = base_table or fts_table
+        if not src_table or not expanded:
             return []
 
-        if table == "qonunlar_fts":
+        raw_rows = []
+        seen = set()
+
+        def add_rows(rows):
+            for r in rows:
+                key = (clean_text(r[0]), clean_text(r[1]))
+                if key not in seen:
+                    seen.add(key)
+                    raw_rows.append(r)
+
+        # 1. Avval modda sarlavhasidan aniq qidirish (eng muhim bosqich)
+        terms = expanded[:6]
+        title_conds = " OR ".join(["modda LIKE ?"] * len(terms))
+        try:
+            cur.execute(
+                f"SELECT kodeks, modda, matn FROM {src_table} WHERE {title_conds} LIMIT 30",
+                [f"%{w}%" for w in terms],
+            )
+            add_rows(cur.fetchall())
+        except Exception:
+            pass
+
+        # 2. FTS bo'yicha eng mos qatorlar
+        if fts_table:
             fts_q = " OR ".join(f'"{w}"' for w in expanded[:8])
             try:
                 cur.execute(
-                    "SELECT kodeks, modda, matn FROM qonunlar_fts WHERE qonunlar_fts MATCH ? LIMIT 40",
+                    "SELECT kodeks, modda, matn FROM qonunlar_fts WHERE qonunlar_fts MATCH ? ORDER BY bm25(qonunlar_fts) LIMIT 40",
                     (fts_q,),
                 )
-                candidates = cur.fetchall()
+                add_rows(cur.fetchall())
             except Exception:
-                candidates = []
+                try:
+                    cur.execute(
+                        "SELECT kodeks, modda, matn FROM qonunlar_fts WHERE qonunlar_fts MATCH ? LIMIT 40",
+                        (fts_q,),
+                    )
+                    add_rows(cur.fetchall())
+                except Exception:
+                    pass
 
-        if not candidates:
-            terms = expanded[:6]
-            conds = " OR ".join(["modda LIKE ? OR matn LIKE ?"] * len(terms))
-            params = []
-            for w in terms:
-                params.extend([f"%{w}%", f"%{w}%"])
-            cur.execute(
-                f"SELECT kodeks, modda, matn FROM {table} WHERE {conds} LIMIT 40",
-                params,
-            )
-            candidates = cur.fetchall()
+        # 3. Agar hali kam bo'lsa matn bo'yicha LIKE qidiruv
+        if len(raw_rows) < 6:
+            body_conds = " OR ".join(["matn LIKE ?"] * len(terms))
+            try:
+                cur.execute(
+                    f"SELECT kodeks, modda, matn FROM {src_table} WHERE {body_conds} LIMIT 40",
+                    [f"%{w}%" for w in terms],
+                )
+                add_rows(cur.fetchall())
+            except Exception:
+                pass
 
         wants_cultural = any(x in q_low for x in ("madaniy", "tarix", "yodgorlik", "маданий"))
+        wants_criminal = any(x in q_low for x in ("jinoyat", "qamoq", "tergov", "sudlanuvchi", "жиноят"))
         wants_civil = any(x in q_low for x in ("meros", "voris", "vasiyat", "kafil", "qarz", "kredit", "shartnoma", "ijara", "mulk"))
         wants_family = any(x in q_low for x in ("aliment", "nikoh", "ajrim", "ajrash", "oila", "алимент"))
         wants_labor = any(x in q_low for x in ("ish", "mehnat", "maosh", "tatil", "меҳнат"))
 
         scored = []
-        for row in candidates:
+        for row in raw_rows:
             kodeks = clean_text(row[0])
             modda = clean_text(row[1])
             matn = clean_text(row[2])
             full_low = f"{kodeks} {modda} {matn}".lower()
             k_low = kodeks.lower()
+            m_low = modda.lower()
 
             if not wants_cultural and ("madaniy meros" in full_low or "маданий мерос" in full_low):
                 continue
 
             score = 0
             for w in expanded:
-                if w in modda.lower():
-                    score += 6
-                score += min(full_low.count(w), 5)
+                if w in m_low:
+                    score += 25
+                score += min(full_low.count(w), 6) * 2
 
             if wants_civil and ("fuqarolik" in k_low or "фуқаролик" in k_low):
-                score += 15
+                score += 20
             if wants_family and ("oila" in k_low or "оила" in k_low):
-                score += 15
+                score += 20
             if wants_labor and ("mehnat" in k_low or "меҳнат" in k_low):
-                score += 15
+                score += 20
+            if wants_civil and not wants_criminal and ("jinoyat" in k_low or "жиноят" in k_low):
+                score -= 10
 
-            scored.append((score, {"kodeks": kodeks, "modda": modda, "matn": matn[:900]}))
+            scored.append((score, {"kodeks": kodeks, "modda": modda, "matn": matn[:950]}))
 
         scored.sort(key=lambda x: x[0], reverse=True)
         return [item for _, item in scored[:limit]]
@@ -294,14 +337,14 @@ def ask_groq(prompt: str, context_rows: list):
     if not keys:
         return "API kalitlar sozlanmagan. Render Environment Variables bo'limida GROQ_API_KEYS ni tekshiring."
 
-    ctx = "\n".join([f"- {r['kodeks']} | {r['modda']}: {r['matn'][:550]}" for r in context_rows])[:3800]
+    ctx = "\n".join([f"- {r['kodeks']} | {r['modda']}: {r['matn'][:600]}" for r in context_rows])[:4200]
     sys_msg = (
         "Sen O'zbekiston Respublikasi qonunchiligiga ixtisoslashgan tajribali huquqshunos — Advokatingiz AI yordamchisisan.\n"
         "QAT'IY QOIDALAR:\n"
-        "1. Faqat sof, adabiy o'zbek tilida (lotin alifbosida) imlo xatolarsiz yoz. So'zlarni aslo buzib yozma (masalan: 'Assalomu alaykum', 'bo'yicha', 'kafil', 'solidar', 'subsidiar', 'farqli', 'ishonchga sazovor shaxslar').\n"
-        "2. Faqat O'zbekiston Respublikasining amaldagi qonunchiligiga tayan. Berilgan baza ma'lumotlarida mavjud bo'lgan aniq kodeks va modda raqamlarini albatta keltir. Agar modda raqamiga 100% ishonching bo'lmasa, raqam to'qib chiqarma — faqat kodeks nomini yoz.\n"
-        "3. Savolga bevosita aloqasi bo'lmagan moddalar yoki ortiqcha mavzularni (masalan, kafillik savoliga davlat yuridik shaxslari javobgarligini yoki meros savoliga madaniy merosni) MUTLAQO qo'shma.\n"
-        "4. Javobni aniq sarlavhalar (###) va qisqa tushunarli bandlar bilan tuz. Oxirida rasmiy advokatlik xizmati emasligini bir jumlada eslat."
+        "1. Faqat sof, adabiy va bexato o'zbek tilida (lotin alifbosida) yoz. Grammatik va mantiqiy xatolar qilma ('kreditor', 'kafil', 'qarzdor', 'bo'yicha', 'solidar', 'subsidiar', 'O'zbekiston Respublikasi' kabi to'g'ri shakllarni ishlat; 'O'ZRK' deb yozma).\n"
+        "2. Huquqiy tushunchalarni aslo aralashtirma! Masalan: Fuqarolik kodeksidagi kafillik (292–298-moddalar) — bu kafilning qarzdor majburiyati uchun kreditor oldida javob berish majburiyati bo'lib, u garov yoki ipoteka EMAS ('mulkiy kafillik' degan noto'g'ri atamani ishlatma).\n"
+        "3. Berilgan baza ma'lumotlaridan faqat savolga bevosita tegishli kodeks va modda raqamlarini keltir. Agar bazadan mavzuga aloqasiz modda (masalan, kafillik savoliga yuridik shaxsni qayta tashkil etish — FK 52-modda) tushib qolsa, uni MUTLAQO ishlatma va tilga olma. 100% ishonching bo'lmagan modda raqamini o'ylab topma.\n"
+        "4. Javobni qisqa, tushunarli sarlavhalar (###) va bandlar bilan yoz. Oxirida rasmiy advokatlik xizmati emasligini bir jumlada eslat."
     )
     user_msg = f"Baza ma'lumotlari:\n{ctx or 'Mos modda topilmadi'}\n\nSavol: {clean_text(prompt)}"
 
@@ -351,6 +394,7 @@ def ask_groq(prompt: str, context_rows: list):
 def health():
     return {
         "status": "ok",
+        "version": "2.0-edge-tts",
         "db_exists": os.path.exists(DB_PATH),
         "keys_count": len(load_keys()),
         "edge_tts": edge_tts is not None,
@@ -494,7 +538,7 @@ button:disabled{opacity:0.6;cursor:not-allowed}
 <main>
   <div id="tab-chat" class="panel active">
     <div id="box">
-      <div class="msg ai">Assalomu alaykum! Huquqiy savolingizni yozing yoki mikrofon orqali ayting. Javobni o‘zbekcha ifodali ovozda eshitish uchun uning ostidagi <b>🔊 Eshitish</b> tugmasini bosing.</div>
+      <div class="msg ai">Assalomu alaykum! Huquqiy savolingizni yozing yoki mikrofon orqali ayting. Javobni sof o‘zbekcha ovozda eshitish uchun uning ostidagi <b>🔊 Eshitish</b> tugmasini bosing.</div>
     </div>
     <div class="row">
       <input id="q" placeholder="Masalan: kafillik haqida ma'lumot ber" onkeydown="if(event.key==='Enter') sendQ()">
