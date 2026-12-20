@@ -23,6 +23,7 @@ KEYS_PATH = os.path.join(APP_DIR, "api_kalitlar.txt")
 
 app = FastAPI(title="Advokatingiz AI API")
 CACHED_MODELS = []
+TTS_CACHE = {}
 
 STOP_WORDS = {
     "menga", "haqida", "togrisida", "to", "grisida", "malumot", "malumotlar",
@@ -43,6 +44,8 @@ SYNONYMS = {
     "ajrash": ["nikohdan ajratish", "ajratish", "nikoh"],
     "moshina": ["avtomobil", "transport", "oldi-sotdi"],
     "mashina": ["avtomobil", "transport", "oldi-sotdi"],
+    "mib": ["ijro", "undiruv", "ish haqi"],
+    "mip": ["ijro", "undiruv", "ish haqi"],
     "kredit": ["kredit", "qarz", "bank"],
     "mehnat": ["mehnat", "ish haqi"],
     "jarima": ["jarima", "huquqbuzarlik"],
@@ -140,6 +143,12 @@ def fix_uzbek_typos(text: str) -> str:
     text = re.sub(r"\bkreditorga\s+huquqlar\b", "kreditorning huquqlari", text, flags=re.I)
     text = re.sub(r"\bKreditorga\s*\(kafillik\s+oluvchi\)", "Kreditor (kafillik oluvchi)", text)
     text = re.sub(r"\bqonuniy\s+nuqtalar\b", "muhim qoidalar", text, flags=re.I)
+    text = re.sub(r"(dalolatnomalarini\s+qayd\s+etish\s+organlarida)\s*\(notariusda\)", r"\1 (FHDYO)", text, flags=re.I)
+    text = re.sub(r"\bmol-mol\s+ta['‘’ʻ]minoti\b", "moddiy ta’minoti", text, flags=re.I)
+    text = re.sub(r"\bpolitsiya\b", "ichki ishlar organlari (IIB)", text, flags=re.I)
+    text = re.sub(r"Moliya,\s*Ijro\s*va\s*Bank\s*ishi", "Majburiy ijro byurosi", text, flags=re.I)
+    text = re.sub(r"\bgarnizon(ga|ni|dan|i)?\b", "ish haqidan undiruv", text)
+    text = re.sub(r"\bGarnizon(ga|ni|dan|i)?\b", "Ish haqidan undiruv", text)
     if "kafil" in text.lower():
         text = re.sub(r"\bkamil(ning|dan|ga|ni|lar)?\b", r"kafil\1", text)
         text = re.sub(r"\bKamil(ning|dan|ga|ni|lar)?\b", r"Kafil\1", text)
@@ -148,7 +157,7 @@ def fix_uzbek_typos(text: str) -> str:
 
 def prepare_tts_text(md: str) -> str:
     s = str(md or "")
-    s = s.replace("‘", "'").replace("’", "'").replace("ʻ", "'").replace("`", "'")
+    s = s.replace("‘", "'").replace("’", "'").replace("ʻ", "'").replace("ʼ", "'").replace("`", "'")
     s = re.sub(r"[\u2010-\u2015\u2212]", "-", s)
     s = re.sub(r"^\s*[-*_]{3,}\s*$", " ", s, flags=re.M)
     s = re.sub(r"^\s*\|?[\s:-]+\|[\s|:-]*$", " ", s, flags=re.M)
@@ -205,6 +214,7 @@ def prepare_tts_text(md: str) -> str:
     s = re.sub(r"\bMK\b", "Mehnat kodeksi", s)
     s = re.sub(r"\bMJtK\b", "Ma'muriy javobgarlik to'g'risidagi kodeks", s)
     s = re.sub(r"\bMIB\b", "Majburiy ijro byurosi", s)
+    s = re.sub(r"\bIIB\b", "Ichki ishlar organlari", s)
     s = re.sub(r"\bFHDYO\b", "Fuqarolik holati dalolatnomalarini yozish organi", s)
     s = re.sub(r"\bYHXX\b", "Yo'l harakati xavfsizligi xizmati", s)
     s = re.sub(r"\bF\.I\.Sh\.?", "familiya, ism, sharif", s)
@@ -223,6 +233,11 @@ def prepare_tts_text(md: str) -> str:
         s,
     )
     s = re.sub(r"\d{1,12}", lambda m: son_sozga(int(m.group(0))), s)
+
+    # O'zbekcha oʻ va gʻ harflarini edge-tts to'g'ri o'qishi uchun Unicode \u02bb ga,
+    # tutuq belgisini (ma’lumot, e’tiroz) esa \u2019 ga ajratish
+    s = re.sub(r"([OoGg])'", lambda m: m.group(1) + "\u02bb", s)
+    s = s.replace("'", "\u2019")
 
     s = re.sub(r"\n+", ". ", s)
     s = re.sub(r",\s*,+", ", ", s)
@@ -459,12 +474,13 @@ def ask_groq(prompt: str, context_rows: list):
     sys_msg = (
         "Sen O'zbekiston Respublikasi qonunchiligiga ixtisoslashgan tajribali huquqshunos — Advokatingiz AI yordamchisisan.\n"
         "QAT'IY QOIDALAR:\n"
-        "1. Faqat sof, adabiy va bexato o'zbek tilida (lotin alifbosida) yoz. 'avtomobil' (moshina emas), 'o'rnini bosmaydi', 'O'zbekiston Respublikasi' (O'ZRK emas) kabi to'g'ri shakllarni ishlat.\n"
-        "2. O'zbekiston qonunchiligini aslo aralashtirma:\n"
-        "   - Ajrim (nikohdan ajratish): faqat Oila kodeksi (37–48-moddalar) bilan tartibga solinadi (Fuqarolik kodeksi EMAS). Ajrim notarius orqali QILINMAYDI — faqat FHDYO (farzand va nizo bo'lmasa) yoki sud orqali amalga oshiriladi.\n"
-        "   - Kafillik: Fuqarolik kodeksi 292–298-moddalar. Uni bank kafolati (310-modda) yoki garov/ipoteka bilan aralashtirma.\n"
+        "1. Faqat sof, adabiy va bexato o'zbek tilida (lotin alifbosida) yoz. 'avtomobil' (moshina emas), 'ichki ishlar organlari (IIB)' (politsiya emas), 'ish haqidan undiruv' (garnizon emas), 'moddiy ta'minot' (mol-mol emas), 'o'rnini bosmaydi', 'O'zbekiston Respublikasi' (O'ZRK emas) kabi to'g'ri shakllarni ishlat.\n"
+        "2. O'zbekiston qonunchiligini aslo aralashtirma va to'qima:\n"
+        "   - Ajrim (nikohdan ajratish): faqat Oila kodeksi (37–48-moddalar) bilan tartibga solinadi. FHDYO organi NOTARIUS EMAS — hech qachon FHDYO yoniga '(notariusda)' deb yozma! Oila kodeksi 46–48-moddalar ajrimni qayd etish va familiya haqida bo'lib, ularni bolalarning yashash joyi (Oila kodeksi 75-modda) yoki aliment (Oila kodeksi 96–105-moddalar) bilan aralashtirma.\n"
+        "   - Kafillik va MIB: Kafillik Fuqarolik kodeksi 292–298-moddalar (kafil to'lagan summani qarzdordan qaytarib olish — regress huquqi FK 295-modda). MIB — 'Majburiy ijro byurosi' (aslo 'Moliya, Ijro va Bank ishi' deb yozma!). MIB faoliyati va ish haqidan ushlab qolish (50% chegara) 'Sud hujjatlari va boshqa organlar hujjatlarini ijro etish to'g'risida'gi Qonun bilan tartibga solinadi — hech qachon 'MIB Qonuni' yoki 'garnizon' deb yozma.\n"
+        "   - Meros: FK 1112–1157-moddalar. Noloyiq merosxo'rni kechirib vasiyatnoma qoldirish faqat meros qoldiruvchi hayotligida qilinadi (o'limidan keyin emas).\n"
         "   - Avtomobilni o'z nomiga o'tkazish: notariusda oldi-sotdi shartnomasi tuziladi, keyin 10 kun ichida YHXX (GAI) da qayta ro'yxatdan o'tkazilib yangi texpasport olinadi.\n"
-        "3. Har bir modda yonida kodeks nomini ham yoz (masalan: Fuqarolik kodeksi 292-modda). Savolga aloqasiz moddalarni qo'shma va bilmagan modda raqamini o'ylab topma.\n"
+        "3. Har bir modda yonida kodeks nomini ham yoz (masalan: Fuqarolik kodeksi 292-modda). Savolga aloqasiz moddalarni qo'shma va 100% aniq bilmagan modda raqamini o'ylab topma.\n"
         "4. Javobni qisqa, tushunarli sarlavhalar (###) va bandlar bilan yoz. Oxirida rasmiy advokatlik xizmati o'rnini bosmasligini bir jumlada eslat."
     )
     user_msg = f"Baza ma'lumotlari:\n{ctx or 'Mos modda topilmadi'}\n\nSavol: {clean_text(prompt)}"
@@ -515,7 +531,7 @@ def ask_groq(prompt: str, context_rows: list):
 def health():
     return {
         "status": "ok",
-        "version": "1.1-uz-tts",
+        "version": "1.2-fast-uz-tts",
         "db_exists": os.path.exists(DB_PATH),
         "keys_count": len(load_keys()),
         "edge_tts": edge_tts is not None,
@@ -540,6 +556,11 @@ async def api_tts(req: TtsReq):
     voice = req.ovoz if req.ovoz in allowed_voices else "uz-UZ-SardorNeural"
     allowed_rates = {"-15%", "-10%", "+0%", "+10%", "+15%"}
     rate = req.tezlik if req.tezlik in allowed_rates else "+0%"
+
+    cache_key = (voice, rate, clean)
+    if cache_key in TTS_CACHE:
+        return Response(content=TTS_CACHE[cache_key], media_type="audio/mpeg")
+
     try:
         comm = edge_tts.Communicate(clean, voice=voice, rate=rate)
         buf = io.BytesIO()
@@ -549,6 +570,9 @@ async def api_tts(req: TtsReq):
         audio_bytes = buf.getvalue()
         if not audio_bytes:
             raise HTTPException(status_code=502, detail="Ovoz fayli yaratilmadi.")
+        if len(TTS_CACHE) >= 40:
+            TTS_CACHE.pop(next(iter(TTS_CACHE)))
+        TTS_CACHE[cache_key] = audio_bytes
         return Response(content=audio_bytes, media_type="audio/mpeg")
     except HTTPException:
         raise
@@ -712,7 +736,7 @@ button:disabled{opacity:0.6;cursor:not-allowed}
       <button class="sec" onclick="clearChat()">Suhbat tarixini tozalash</button>
       <div class="info-box">
         <b>Ilova haqida</b><br>
-        Dastur: Advokatingiz AI (v1.1)<br>
+        Dastur: Advokatingiz AI (v1.2)<br>
         Muallif: Hoqon Shukur<br><br>
         <b>Maxfiylik va ogohlantirish</b><br>
         Savol va ariza matnlari faqat javob tayyorlash uchun qayta ishlanadi, uchinchi shaxslarga sotilmaydi. Ilova axborot-huquqiy yordamchi bo‘lib, rasmiy advokatlik xizmatini almashtirmaydi.
@@ -733,20 +757,28 @@ function saveVoiceSettings() {
   localStorage.setItem('adv_rate', rateSel.value);
 }
 
+const ttsPlayer = new Audio();
+const ttsBlobCache = new Map();
 let activeBtn = null;
-let currentAudio = null;
 let currentAudioUrl = null;
 let ttsAbort = null;
+let playSession = 0;
+let activeResolve = null;
 
 function stopSpeech() {
+  playSession++;
   if (ttsAbort) {
     ttsAbort.abort();
     ttsAbort = null;
   }
-  if (currentAudio) {
-    currentAudio.pause();
-    currentAudio.currentTime = 0;
-    currentAudio = null;
+  ttsPlayer.pause();
+  ttsPlayer.onended = null;
+  ttsPlayer.onerror = null;
+  try { ttsPlayer.currentTime = 0; } catch (e) {}
+  if (activeResolve) {
+    const r = activeResolve;
+    activeResolve = null;
+    r();
   }
   if (currentAudioUrl) {
     URL.revokeObjectURL(currentAudioUrl);
@@ -759,43 +791,110 @@ function stopSpeech() {
   }
 }
 
+function splitTtsChunks(text) {
+  const rawLines = String(text || '')
+    .split(/\n+/)
+    .map(l => l.trim())
+    .filter(l => l && !/^[-*_]{3,}$/.test(l) && !/^\|?[\s:-]+\|[\s|:-]*$/.test(l));
+  const pieces = [];
+  for (const line of rawLines) {
+    if (line.length > 260 && !line.startsWith('|')) {
+      const sents = line.match(/[^.!?]+[.!?]*/g) || [line];
+      for (const s of sents) {
+        if (s.trim()) pieces.push(s.trim());
+      }
+    } else {
+      pieces.push(line);
+    }
+  }
+  const chunks = [];
+  let buf = '';
+  for (const p of pieces) {
+    const limit = chunks.length === 0 ? 220 : 520;
+    if (buf && (buf.length + p.length + 1) > limit) {
+      chunks.push(buf);
+      buf = p;
+    } else {
+      buf = buf ? (buf + '\n' + p) : p;
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks.length ? chunks : [String(text || '')];
+}
+
+async function fetchTtsBlob(chunkText, signal) {
+  const key = voiceSel.value + '|' + rateSel.value + '|' + chunkText;
+  if (ttsBlobCache.has(key)) return ttsBlobCache.get(key);
+  const r = await fetch('/api/tts', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      matn: chunkText,
+      ovoz: voiceSel.value,
+      tezlik: rateSel.value
+    }),
+    signal
+  });
+  if (!r.ok) {
+    const errTxt = await r.text();
+    throw new Error(errTxt || 'Ovoz serveri javob bermadi');
+  }
+  const blob = await r.blob();
+  if (ttsBlobCache.size > 60) {
+    const firstKey = ttsBlobCache.keys().next().value;
+    ttsBlobCache.delete(firstKey);
+  }
+  ttsBlobCache.set(key, blob);
+  return blob;
+}
+
 async function toggleSpeak(btn, rawText) {
   if (activeBtn === btn) {
     stopSpeech();
     return;
   }
   stopSpeech();
+  const mySession = playSession;
   activeBtn = btn;
   btn.textContent = '⏳ Ovoz tayyorlanmoqda...';
   btn.classList.add('playing');
 
+  const chunks = splitTtsChunks(rawText);
   ttsAbort = new AbortController();
-  try {
-    const r = await fetch('/api/tts', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        matn: rawText,
-        ovoz: voiceSel.value,
-        tezlik: rateSel.value
-      }),
-      signal: ttsAbort.signal
-    });
-    if (!r.ok) {
-      const errTxt = await r.text();
-      throw new Error(errTxt || 'Ovoz serveri javob bermadi');
-    }
-    const blob = await r.blob();
-    if (activeBtn !== btn) return;
+  const signal = ttsAbort.signal;
 
-    currentAudioUrl = URL.createObjectURL(blob);
-    currentAudio = new Audio(currentAudioUrl);
-    btn.textContent = "⏹ To'xtatish";
-    currentAudio.onended = () => stopSpeech();
-    currentAudio.onerror = () => stopSpeech();
-    await currentAudio.play();
+  try {
+    let nextPromise = fetchTtsBlob(chunks[0], signal);
+    for (let i = 0; i < chunks.length; i++) {
+      const blob = await nextPromise;
+      if (mySession !== playSession) return;
+      if (i + 1 < chunks.length) {
+        nextPromise = fetchTtsBlob(chunks[i + 1], signal).catch(() => null);
+      }
+      if (!blob) continue;
+
+      if (currentAudioUrl) {
+        URL.revokeObjectURL(currentAudioUrl);
+        currentAudioUrl = null;
+      }
+      currentAudioUrl = URL.createObjectURL(blob);
+      ttsPlayer.src = currentAudioUrl;
+      btn.textContent = "⏹ To'xtatish";
+
+      await new Promise((resolve, reject) => {
+        activeResolve = resolve;
+        ttsPlayer.onended = () => { activeResolve = null; resolve(); };
+        ttsPlayer.onerror = () => { activeResolve = null; reject(new Error('Audio ijro etilmadi')); };
+        const p = ttsPlayer.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch((e) => { activeResolve = null; reject(e); });
+        }
+      });
+      if (mySession !== playSession) return;
+    }
+    stopSpeech();
   } catch (err) {
-    if (err.name !== 'AbortError') {
+    if (mySession === playSession && err && err.name !== 'AbortError') {
       stopSpeech();
       alert("Ovozni yuklashda xatolik: " + err.message);
     }
