@@ -4,36 +4,84 @@ on:
   workflow_dispatch:
     inputs:
       server_url:
-        description: 'Render server URL (masalan: https://advokatingiz-ai.onrender.com)'
+        description: 'Render server URL'
         required: true
-        default: 'https://advokatingiz-ai.onrender.com'
+        default: 'https://advokatingiz-android.onrender.com'
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare Android SDK licenses
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$SDK_DIR/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\nd56f5187479451eabf01fb78af6dfcb131a6481e\n8933bad161af4178b1185d1a37fbf41ea5269c55\n" > "$SDK_DIR/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n504667f4c0de7af1a06de9f4b1727b84351f2910\n" > "$SDK_DIR/licenses/android-sdk-preview-license"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
-      - name: Create and build Android app
+          gradle-version: '8.9'
+
+      - name: Create Android project
         env:
           SERVER_URL: ${{ inputs.server_url }}
         run: |
-          mkdir -p app/src/main/java/uz/hoqonshukur/advokatingiz app/src/main/res/values app/src/main/res/mipmap-xxxhdpi
+          python3 -m pip install -q pillow
+          python3 - << 'PYEOF'
+          import os
+          from pathlib import Path
+          from PIL import Image, ImageDraw
 
-          cat > gradle.properties << 'EOF'
-          android.useAndroidX=true
-          org.gradle.jvmargs=-Xmx2048m
-          EOF
+          server_url = os.environ.get("SERVER_URL", "https://advokatingiz-android.onrender.com").strip().rstrip("/")
+          root = Path("android_app")
+          java_dir = root / "app/src/main/java/uz/hoqonshukur/advokatingiz"
+          res_dir = root / "app/src/main/res"
+          java_dir.mkdir(parents=True, exist_ok=True)
+          (res_dir / "values").mkdir(parents=True, exist_ok=True)
 
-          cat > settings.gradle << 'EOF'
-          pluginManagement {
+          # Icon tayyorlash (advokat_apk.png dan barcha o'lchamlar uchun valid PNG)
+          src_icon = Path("advokat_apk.png")
+          if src_icon.exists():
+              try:
+                  base_img = Image.open(src_icon).convert("RGBA")
+              except Exception:
+                  base_img = None
+          else:
+              base_img = None
+
+          if base_img is None:
+              base_img = Image.new("RGBA", (512, 512), (15, 23, 42, 255))
+              d = ImageDraw.Draw(base_img)
+              d.ellipse((64, 64, 448, 448), fill=(37, 99, 235, 255))
+
+          for folder, size in [
+              ("mipmap-mdpi", 48),
+              ("mipmap-hdpi", 72),
+              ("mipmap-xhdpi", 96),
+              ("mipmap-xxhdpi", 144),
+              ("mipmap-xxxhdpi", 192),
+          ]:
+              out_dir = res_dir / folder
+              out_dir.mkdir(parents=True, exist_ok=True)
+              resized = base_img.resize((size, size), Image.LANCZOS)
+              resized.save(out_dir / "ic_launcher.png", format="PNG")
+              resized.save(out_dir / "ic_launcher_round.png", format="PNG")
+
+          (root / "settings.gradle").write_text("""pluginManagement {
               repositories {
                   google()
                   mavenCentral()
@@ -47,126 +95,262 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = 'AdvokatingizAI'
-          include ':app'
-          EOF
+          rootProject.name = "AdvokatingizAI"
+          include(":app")
+          """, encoding="utf-8")
 
-          cat > build.gradle << 'EOF'
-          plugins {
-              id 'com.android.application' version '8.5.2' apply false
+          (root / "gradle.properties").write_text("""org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.enableJetifier=false
+          """, encoding="utf-8")
+
+          (root / "build.gradle").write_text("""plugins {
+              id 'com.android.application' version '8.7.3' apply false
           }
-          EOF
+          """, encoding="utf-8")
 
-          cat > app/build.gradle << 'EOF'
-          plugins {
+          (root / "app/build.gradle").write_text("""plugins {
               id 'com.android.application'
           }
+
           android {
               namespace 'uz.hoqonshukur.advokatingiz'
-              compileSdk 34
+              compileSdk 35
+
               defaultConfig {
-                  applicationId 'uz.hoqonshukur.advokatingiz'
+                  applicationId "uz.hoqonshukur.advokatingiz"
                   minSdk 24
-                  targetSdk 34
+                  targetSdk 35
                   versionCode 1
-                  versionName '1.0'
+                  versionName "1.4"
               }
+
               buildTypes {
                   release {
                       minifyEnabled false
                   }
               }
+
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
                   targetCompatibility JavaVersion.VERSION_17
               }
           }
+
           dependencies {
               implementation 'androidx.appcompat:appcompat:1.7.0'
           }
-          EOF
+          """, encoding="utf-8")
 
-          cat > app/src/main/AndroidManifest.xml << 'EOF'
+          (res_dir / "values/styles.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="android:statusBarColor">#0f172a</item>
+                  <item name="android:navigationBarColor">#0f172a</item>
+                  <item name="android:windowBackground">#0f172a</item>
+              </style>
+          </resources>
+          """, encoding="utf-8")
+
+          (root / "app/src/main/AndroidManifest.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <uses-permission android:name="android.permission.INTERNET" />
-            <uses-permission android:name="android.permission.RECORD_AUDIO" />
-            <application
-              android:label="@string/app_name"
-              android:icon="@mipmap/ic_launcher"
-              android:usesCleartextTraffic="false"
-              android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
-              <activity android:name=".MainActivity" android:exported="true">
-                <intent-filter>
-                  <action android:name="android.intent.action.MAIN" />
-                  <category android:name="android.intent.category.LAUNCHER" />
-                </intent-filter>
-              </activity>
-            </application>
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+              <application
+                  android:label="Advokatingiz AI"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:theme="@style/AppTheme"
+                  android:usesCleartextTraffic="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
           </manifest>
-          EOF
+          """, encoding="utf-8")
 
-          cat > app/src/main/res/values/strings.xml << 'EOF'
-          <resources><string name="app_name">Advokatingiz AI</string></resources>
-          EOF
-
-          cat > app/src/main/java/uz/hoqonshukur/advokatingiz/MainActivity.java << 'EOF'
-          package uz.hoqonshukur.advokatingiz;
+          main_java = f'''package uz.hoqonshukur.advokatingiz;
 
           import android.Manifest;
+          import android.content.ContentValues;
           import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.os.Build;
           import android.os.Bundle;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.view.KeyEvent;
+          import android.webkit.DownloadListener;
+          import android.webkit.JavascriptInterface;
           import android.webkit.PermissionRequest;
           import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceError;
+          import android.webkit.WebResourceRequest;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
+          import android.widget.Toast;
+
           import androidx.appcompat.app.AppCompatActivity;
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
 
-          public class MainActivity extends AppCompatActivity {
-            private static final String URL = "__SERVER_URL__";
-            private WebView wv;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
 
-            @Override
-            protected void onCreate(Bundle savedInstanceState) {
-              super.onCreate(savedInstanceState);
-              if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, 101);
-              }
-              wv = new WebView(this);
-              setContentView(wv);
-              WebSettings ws = wv.getSettings();
-              ws.setJavaScriptEnabled(true);
-              ws.setDomStorageEnabled(true);
-              wv.setWebViewClient(new WebViewClient());
-              wv.setWebChromeClient(new WebChromeClient() {
-                @Override
-                public void onPermissionRequest(PermissionRequest request) {
-                  runOnUiThread(() -> request.grant(request.getResources()));
-                }
-              });
-              wv.loadUrl(URL);
-            }
+          public class MainActivity extends AppCompatActivity {{
+              private static final String SERVER_URL = "{server_url}";
+              private static final int REQ_AUDIO = 1001;
+              private WebView webView;
+              private PermissionRequest pendingPermissionRequest;
 
-            @Override
-            public void onBackPressed() {
-              if (wv != null && wv.canGoBack()) {
-                wv.goBack();
-              } else {
-                super.onBackPressed();
-              }
-            }
-          }
-          EOF
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {{
+                  super.onCreate(savedInstanceState);
+                  webView = new WebView(this);
+                  setContentView(webView);
 
-          sed -i "s|__SERVER_URL__|$SERVER_URL|g" app/src/main/java/uz/hoqonshukur/advokatingiz/MainActivity.java
-          cp advokat_apk.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png || true
-          gradle assembleDebug bundleRelease --no-daemon
+                  WebSettings s = webView.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setAllowFileAccess(true);
+                  s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 
-      - uses: actions/upload-artifact@v4
+                  webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
+
+                  webView.setWebViewClient(new WebViewClient() {{
+                      @Override
+                      public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {{
+                          if (request != null && request.isForMainFrame()) {{
+                              String html = "<html><body style='background:#0f172a;color:#e2e8f0;font-family:sans-serif;text-align:center;padding:48px 20px'>"
+                                      + "<h2>Serverga ulanib bo'lmadi</h2>"
+                                      + "<p>Internetni tekshiring yoki qayta urinib ko'ring (server uyg'onishi 30-50 soniya olishi mumkin).</p>"
+                                      + "<button onclick=\\"location.href='" + SERVER_URL + "'\\" style='padding:12px 24px;background:#2563eb;color:#fff;border:0;border-radius:8px;font-size:16px'>Qayta urinish</button>"
+                                      + "</body></html>";
+                              view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+                          }}
+                      }}
+                  }});
+
+                  webView.setWebChromeClient(new WebChromeClient() {{
+                      @Override
+                      public void onPermissionRequest(final PermissionRequest request) {{
+                          runOnUiThread(() -> {{
+                              if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                                      != PackageManager.PERMISSION_GRANTED) {{
+                                  pendingPermissionRequest = request;
+                                  ActivityCompat.requestPermissions(
+                                          MainActivity.this,
+                                          new String[]{{Manifest.permission.RECORD_AUDIO}},
+                                          REQ_AUDIO
+                                  );
+                              }} else {{
+                                  request.grant(request.getResources());
+                              }}
+                          }});
+                      }}
+                  }});
+
+                  webView.setDownloadListener(new DownloadListener() {{
+                      @Override
+                      public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimeType, long contentLength) {{
+                          if (url != null && url.startsWith("blob:")) {{
+                              String js = "(function(){{"
+                                      + "fetch('" + url + "').then(function(r){{return r.blob();}}).then(function(b){{"
+                                      + "var fr=new FileReader();"
+                                      + "fr.onloadend=function(){{AndroidBridge.saveBase64(fr.result,'ariza.docx');}};"
+                                      + "fr.readAsDataURL(b);"
+                                      + "}});}})();";
+                              webView.evaluateJavascript(js, null);
+                          }}
+                      }}
+                  }});
+
+                  webView.loadUrl(SERVER_URL);
+              }}
+
+              @Override
+              public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {{
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+                  if (requestCode == REQ_AUDIO && pendingPermissionRequest != null) {{
+                      if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {{
+                          pendingPermissionRequest.grant(pendingPermissionRequest.getResources());
+                      }} else {{
+                          pendingPermissionRequest.deny();
+                      }}
+                      pendingPermissionRequest = null;
+                  }}
+              }}
+
+              @Override
+              public boolean onKeyDown(int keyCode, KeyEvent event) {{
+                  if (keyCode == KeyEvent.KEYCODE_BACK && webView != null && webView.canGoBack()) {{
+                      webView.goBack();
+                      return true;
+                  }}
+                  return super.onKeyDown(keyCode, event);
+              }}
+
+              private class AndroidBridge {{
+                  @JavascriptInterface
+                  public void saveBase64(String dataUrl, String fileName) {{
+                      try {{
+                          int idx = dataUrl.indexOf(',');
+                          String base64 = idx >= 0 ? dataUrl.substring(idx + 1) : dataUrl;
+                          byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {{
+                              ContentValues values = new ContentValues();
+                              values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                              values.put(MediaStore.MediaColumns.MIME_TYPE,
+                                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+                              values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                              Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                              if (uri != null) {{
+                                  try (OutputStream os = getContentResolver().openOutputStream(uri)) {{
+                                      if (os != null) os.write(bytes);
+                                  }}
+                              }}
+                          }} else {{
+                              File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                              if (!dir.exists()) dir.mkdirs();
+                              File out = new File(dir, fileName);
+                              try (FileOutputStream fos = new FileOutputStream(out)) {{
+                                  fos.write(bytes);
+                              }}
+                          }}
+                          runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                                  "Yuklandi: Downloads/" + fileName, Toast.LENGTH_LONG).show());
+                      }} catch (Exception e) {{
+                          runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                                  "Saqlash xatosi: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                      }}
+                  }}
+              }}
+          }}
+          '''
+          (java_dir / "MainActivity.java").write_text(main_java, encoding="utf-8")
+          PYEOF
+
+      - name: Build APK and AAB
+        working-directory: android_app
+        run: gradle assembleDebug bundleRelease --no-daemon
+
+      - name: Upload APK and AAB
+        uses: actions/upload-artifact@v4
         with:
           name: advokatingiz-android-builds
           path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/bundle/release/app-release.aab
+            android_app/app/build/outputs/apk/debug/app-debug.apk
+            android_app/app/build/outputs/bundle/release/app-release.aab
