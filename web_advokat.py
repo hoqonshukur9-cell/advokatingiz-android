@@ -57,10 +57,25 @@ SYNONYMS = {
     "kaltak": ["badanga", "shikast", "bezorilik", "zaruriy mudofaa"],
     "hujum": ["zaruriy mudofaa", "badanga", "shikast", "bezorilik"],
     "jarohat": ["badanga", "shikast", "zaruriy mudofaa"],
+    "zarba": ["badanga", "shikast", "zaruriy mudofaa"],
 }
 
 BIRLIK = ["", "bir", "ikki", "uch", "to'rt", "besh", "olti", "yetti", "sakkiz", "to'qqiz"]
 ONLIK = ["", "o'n", "yigirma", "o'ttiz", "qirq", "ellik", "oltmish", "yetmish", "sakson", "to'qson"]
+
+ABBR_PAIRS = [
+    (r"ichki\s+ishlar\s+organ[a-z']*", "IIB", "Ichki ishlar organlari"),
+    (r"majburiy\s+ijro\s+byuro[a-z']*", "MIB", "Majburiy ijro byurosi"),
+    (r"fuqarolik\s+holati\s+dalolatnoma[a-z']*(?:\s+[a-z']+){0,3}", "FHDYO", "Fuqarolik holati dalolatnomalarini yozish organi"),
+    (r"(?:davlat\s+)?yo'l\s+harakati\s+xavfsizligi\s+xizmat[a-z']*", "YHXX", "Yo'l harakati xavfsizligi xizmati"),
+    (r"(?:davlat\s+)?yo'l\s+harakati\s+xavfsizligi\s+xizmat[a-z']*", "DYHXX", "Davlat yo'l harakati xavfsizligi xizmati"),
+    (r"fuqarolik\s+kodeks[a-z']*", "FK", "Fuqarolik kodeksi"),
+    (r"jinoyat-protsessual\s+kodeks[a-z']*", "JPK", "Jinoyat-protsessual kodeksi"),
+    (r"jinoyat\s+kodeks[a-z']*", "JK", "Jinoyat kodeksi"),
+    (r"oila\s+kodeks[a-z']*", "OK", "Oila kodeksi"),
+    (r"mehnat\s+kodeks[a-z']*", "MK", "Mehnat kodeksi"),
+    (r"ma'muriy\s+javobgarlik\s+to'g'risidagi\s+kodeks[a-z']*", "MJtK", "Ma'muriy javobgarlik to'g'risidagi kodeks"),
+]
 
 
 def _uch_xona(n: int, bir_yuz: bool = False) -> str:
@@ -145,23 +160,42 @@ def fix_uzbek_typos(text: str) -> str:
     text = re.sub(r"\bfarli\b", "farqli", text)
     text = re.sub(r"\bjazaviy\b", "jinoiy", text)
     text = re.sub(r"\bJazaviy\b", "Jinoiy", text)
+    text = re.sub(r"\bmaddi\s+zarar\b", "moddiy zarar", text, flags=re.I)
+    text = re.sub(r"\bJang\s+joyi", "Voqea joyi", text)
+    text = re.sub(r"\bjang\s+joyi", "voqea joyi", text)
+    text = re.sub(r"\bbosga\b", "boshiga", text, flags=re.I)
     text = re.sub(r"\bbo['‘’ʻ]yiga\b", "bo‘yicha", text)
     text = re.sub(r"\bbo['‘’ʻ]yida\b", "bo‘yicha", text)
     text = re.sub(r"\bmoshina(ni|ga|ning|si|lar)?\b", r"avtomobil\1", text)
     text = re.sub(r"\bMoshina(ni|ga|ning|si|lar)?\b", r"Avtomobil\1", text)
     text = re.sub(r"o['‘’ʻ]rniga\s+qo['‘’ʻ]ya\s+olmaydi", "o‘rnini bosmaydi", text, flags=re.I)
+    text = re.sub(r"xizmatini\s+o['‘’ʻ]rnini\s+bosmaydi", "xizmati o‘rnini bosmaydi", text, flags=re.I)
     text = re.sub(r"\bkreditorga\s+huquqlar\b", "kreditorning huquqlari", text, flags=re.I)
     text = re.sub(r"\bKreditorga\s*\(kafillik\s+oluvchi\)", "Kreditor (kafillik oluvchi)", text)
     text = re.sub(r"\bqonuniy\s+nuqtalar\b", "muhim qoidalar", text, flags=re.I)
     text = re.sub(r"(dalolatnomalarini\s+qayd\s+etish\s+organlarida)\s*\(notariusda\)", r"\1 (FHDYO)", text, flags=re.I)
     text = re.sub(r"\bmol-mol\s+ta['‘’ʻ]minoti\b", "moddiy ta’minoti", text, flags=re.I)
-    text = re.sub(r"\bPolitsiyaga\s*\(Ichki\s+ishlar\s+organlari\s*[–-]\s*IIB\)", "Ichki ishlar organlariga (IIB)", text, flags=re.I)
-    text = re.sub(r"\bpolitsiyaga\b", "ichki ishlar organlariga (IIB)", text)
-    text = re.sub(r"\bPolitsiyaga\b", "Ichki ishlar organlariga (IIB)", text)
-    text = re.sub(r"\bpolitsiya(ni|ning|da|dan)?\b", r"ichki ishlar organlari\1 (IIB)", text, flags=re.I)
     text = re.sub(r"Moliya,\s*Ijro\s*va\s*Bank\s*ishi", "Majburiy ijro byurosi", text, flags=re.I)
     text = re.sub(r"\bgarnizon(ga|ni|dan|i)?\b", "ish haqidan undiruv", text)
     text = re.sub(r"\bGarnizon(ga|ni|dan|i)?\b", "Ish haqidan undiruv", text)
+
+    # Politsiya -> Ichki ishlar organlari (IIB) — takrorlanishsiz!
+    text = re.sub(
+        r"\b([Pp])olitsiya(ga|ni|ning|da|dan)?\s*\([^)]*(?:Ichki\s+ishlar|IIB)[^)]*\)\s*(ga|ni|ning|da|dan)?",
+        lambda m: ("Ichki" if m.group(1).isupper() else "ichki") + " ishlar organlari" + (m.group(2) or m.group(3) or "") + " (IIB)",
+        text,
+    )
+    text = re.sub(
+        r"\b([Pp])olitsiya(ga|ni|ning|da|dan)?\b",
+        lambda m: ("Ichki" if m.group(1).isupper() else "ichki") + " ishlar organlari" + (m.group(2) or "") + " (IIB)",
+        text,
+    )
+    text = re.sub(
+        r"((?:Ichki|ichki)\s+ishlar\s+organlari(?:ga|ni|ning|da|dan)?)(?:\s*\([^)]*(?:IIB|ichki\s+ishlar)[^)]*\))+(?:\s*(ga|ni|ning|da|dan)\b)?",
+        lambda m: (m.group(1) if m.group(1).endswith(("ga", "ni", "ning", "da", "dan")) else m.group(1) + (m.group(2) or "")) + " (IIB)",
+        text,
+    )
+
     if "kafil" in text.lower():
         text = re.sub(r"\bkamil(ning|dan|ga|ni|lar)?\b", r"kafil\1", text)
         text = re.sub(r"\bKamil(ning|dan|ga|ni|lar)?\b", r"Kafil\1", text)
@@ -179,6 +213,14 @@ def prepare_tts_text(md: str) -> str:
     s = s.replace("*", "")
     s = re.sub(r"[#>~_]", " ", s)
 
+    # To'liq nom yonida turgan takroriy qisqartmalarni olib tashlash (masalan: "Ichki ishlar organlariga (IIB)" -> "Ichki ishlar organlariga")
+    for full_pat, abbr, full_text in ABBR_PAIRS:
+        s = re.sub(rf"({full_pat})\s*(?:\([^)]*(?:\b{abbr}\b|{full_pat})[^)]*\)\s*)+", r"\1 ", s, flags=re.I)
+        s = re.sub(rf"\b{abbr}(ga|ni|ning|da|dan)?\s*\(\s*{full_pat}\s*\)", lambda m, ft=full_text: ft + (m.group(1) or ""), s, flags=re.I)
+
+    s = re.sub(r"\(\s*(?:GAI|ZAGS)\s*\)", "", s, flags=re.I)
+
+    # Ro'yxat boshidagi raqamlar
     s = re.sub(
         r"(?m)^\s*(?:[-•]\s*)?(\d{1,3})[.)]\s+",
         lambda m: f"{tartib_son(int(m.group(1)))} band. ",
@@ -218,22 +260,19 @@ def prepare_tts_text(md: str) -> str:
         s,
     )
 
+    # Faqat yolg'iz qolgan qisqartmalarni 1 marta to'liq o'qish
     s = re.sub(r"\bO'ZRK\b", "O'zbekiston Respublikasi", s)
     s = re.sub(r"\bO'zR\b", "O'zbekiston Respublikasi", s)
-    s = re.sub(r"\bFK\b", "Fuqarolik kodeksi", s)
-    s = re.sub(r"\bJK\b", "Jinoyat kodeksi", s)
-    s = re.sub(r"\bJPK\b", "Jinoyat-protsessual kodeksi", s)
-    s = re.sub(r"\bOK\b", "Oila kodeksi", s)
-    s = re.sub(r"\bMK\b", "Mehnat kodeksi", s)
-    s = re.sub(r"\bMJtK\b", "Ma'muriy javobgarlik to'g'risidagi kodeks", s)
-    s = re.sub(r"\bMIB\b", "Majburiy ijro byurosi", s)
-    s = re.sub(r"\bIIB\b", "Ichki ishlar organlari", s)
-    s = re.sub(r"\bFHDYO\b", "Fuqarolik holati dalolatnomalarini yozish organi", s)
-    s = re.sub(r"\bYHXX\b", "Yo'l harakati xavfsizligi xizmati", s)
+    s = re.sub(r"\bBHM(ning|ga|ni|dan)?\b", lambda m: "bazaviy hisoblash miqdori" + (m.group(1) or ""), s)
+    for _, abbr, full_text in ABBR_PAIRS:
+        s = re.sub(rf"\b{abbr}(ga|ni|ning|da|dan)?\b", lambda m, ft=full_text: ft + (m.group(1) or ""), s)
     s = re.sub(r"\bF\.I\.Sh\.?", "familiya, ism, sharif", s)
     s = re.sub(r"\bva\s+b\.", "va boshqalar", s)
     s = re.sub(r"\bva\s+h\.k\.", "va hokazo", s)
     s = s.replace("%", " foiz")
+
+    # Ketma-ket bir xil ibora tushib qolsa 1 martaga tushirish
+    s = re.sub(r"\b([A-Za-z']+(?:\s+[A-Za-z']+){1,4})(?:[\s,–-]+\1)+\b", r"\1", s, flags=re.I)
 
     s = re.sub(
         r"\b(\d{1,3}(?:[\s,]\d{3})+)\b",
@@ -345,7 +384,26 @@ class DocReq(BaseModel):
     matn: str
 
 
-def search_db(query: str, limit: int = 6):
+def fetch_exact_articles(cur, table: str, specs: list):
+    found = []
+    for k_pats, num in specs:
+        k_cond = " OR ".join(["LOWER(kodeks) LIKE ?"] * len(k_pats))
+        m_cond = "(modda LIKE ? OR modda LIKE ? OR modda LIKE ? OR TRIM(modda) = ?)"
+        params = [f"%{kp}%" for kp in k_pats] + [f"{num}-modda%", f"{num}-модда%", f"{num}.%", str(num)]
+        try:
+            cur.execute(
+                f"SELECT kodeks, modda, matn FROM {table} WHERE ({k_cond}) AND {m_cond} LIMIT 1",
+                params,
+            )
+            row = cur.fetchone()
+            if row:
+                found.append(row)
+        except Exception:
+            pass
+    return found
+
+
+def search_db(query: str, limit: int = 8):
     if not os.path.exists(DB_PATH):
         return []
     conn = sqlite3.connect(DB_PATH)
@@ -379,64 +437,115 @@ def search_db(query: str, limit: int = 6):
         base_table = "qonunlar" if "qonunlar" in tables else (tables[0] if tables else None)
         fts_table = "qonunlar_fts" if "qonunlar_fts" in tables else None
         src_table = base_table or fts_table
-        if not src_table or not expanded:
+        if not src_table:
             return []
 
         raw_rows = []
         seen = set()
+        priority_keys = set()
 
-        def add_rows(rows):
+        def add_rows(rows, is_priority=False):
             for r in rows:
                 key = (clean_text(r[0]), clean_text(r[1]))
+                if is_priority:
+                    priority_keys.add(key)
                 if key not in seen:
                     seen.add(key)
                     raw_rows.append(r)
 
-        terms = expanded[:6]
-        title_conds = " OR ".join(["modda LIKE ?"] * len(terms))
-        try:
-            cur.execute(
-                f"SELECT kodeks, modda, matn FROM {src_table} WHERE {title_conds} LIMIT 30",
-                [f"%{w}%" for w in terms],
-            )
-            add_rows(cur.fetchall())
-        except Exception:
-            pass
+        # 0. Muammoga mos aniq moddalarni to'g'ridan-to'g'ri bazadan (rasmiy matni va sanksiyasi bilan) olish
+        exact_specs = []
+        if any(x in q_low for x in ("urish", "urush", "bezori", "bedor", "janjal", "kaltak", "hujum", "jarohat", "shikast", "mudofaa", "zarba")):
+            exact_specs.extend([
+                (["jinoyat", "жиноят"], 37),
+                (["jinoyat", "жиноят"], 104),
+                (["jinoyat", "жиноят"], 105),
+                (["jinoyat", "жиноят"], 107),
+                (["jinoyat", "жиноят"], 109),
+                (["jinoyat", "жиноят"], 277),
+                (["fuqarolik", "фуқаролик"], 985),
+                (["fuqarolik", "фуқаролик"], 1021),
+                (["fuqarolik", "фуқаролик"], 1022),
+            ])
+        if any(x in q_low for x in ("kafil", "kredit", "mib", "mip")):
+            exact_specs.extend([
+                (["fuqarolik", "фуқаролик"], 292),
+                (["fuqarolik", "фуқаролик"], 293),
+                (["fuqarolik", "фуқаролик"], 294),
+                (["fuqarolik", "фуқаролик"], 295),
+                (["fuqarolik", "фуқаролик"], 298),
+            ])
+        if any(x in q_low for x in ("ajrim", "ajrash", "nikoh", "aliment")):
+            exact_specs.extend([
+                (["oila", "оила"], 37),
+                (["oila", "оила"], 38),
+                (["oila", "оила"], 39),
+                (["oila", "оила"], 42),
+                (["oila", "оила"], 44),
+                (["oila", "оила"], 75),
+                (["oila", "оила"], 96),
+                (["oila", "оила"], 99),
+            ])
+        if any(x in q_low for x in ("meros", "voris", "vasiyat")):
+            exact_specs.extend([
+                (["fuqarolik", "фуқаролик"], 1112),
+                (["fuqarolik", "фуқаролик"], 1119),
+                (["fuqarolik", "фуқаролик"], 1123),
+                (["fuqarolik", "фуқаролик"], 1134),
+                (["fuqarolik", "фуқаролик"], 1135),
+                (["fuqarolik", "фуқаролик"], 1146),
+            ])
 
-        if fts_table:
-            fts_q = " OR ".join(f'"{w}"' for w in expanded[:8])
+        if exact_specs:
+            add_rows(fetch_exact_articles(cur, src_table, exact_specs), is_priority=True)
+
+        # 1. Modda sarlavhasi bo'yicha qidirish
+        if expanded:
+            terms = expanded[:6]
+            title_conds = " OR ".join(["modda LIKE ?"] * len(terms))
             try:
                 cur.execute(
-                    "SELECT kodeks, modda, matn FROM qonunlar_fts WHERE qonunlar_fts MATCH ? ORDER BY bm25(qonunlar_fts) LIMIT 40",
-                    (fts_q,),
-                )
-                add_rows(cur.fetchall())
-            except Exception:
-                try:
-                    cur.execute(
-                        "SELECT kodeks, modda, matn FROM qonunlar_fts WHERE qonunlar_fts MATCH ? LIMIT 40",
-                        (fts_q,),
-                    )
-                    add_rows(cur.fetchall())
-                except Exception:
-                    pass
-
-        if len(raw_rows) < 6:
-            body_conds = " OR ".join(["matn LIKE ?"] * len(terms))
-            try:
-                cur.execute(
-                    f"SELECT kodeks, modda, matn FROM {src_table} WHERE {body_conds} LIMIT 40",
+                    f"SELECT kodeks, modda, matn FROM {src_table} WHERE {title_conds} LIMIT 30",
                     [f"%{w}%" for w in terms],
                 )
                 add_rows(cur.fetchall())
             except Exception:
                 pass
 
+            if fts_table:
+                fts_q = " OR ".join(f'"{w}"' for w in expanded[:8])
+                try:
+                    cur.execute(
+                        "SELECT kodeks, modda, matn FROM qonunlar_fts WHERE qonunlar_fts MATCH ? ORDER BY bm25(qonunlar_fts) LIMIT 40",
+                        (fts_q,),
+                    )
+                    add_rows(cur.fetchall())
+                except Exception:
+                    try:
+                        cur.execute(
+                            "SELECT kodeks, modda, matn FROM qonunlar_fts WHERE qonunlar_fts MATCH ? LIMIT 40",
+                            (fts_q,),
+                        )
+                        add_rows(cur.fetchall())
+                    except Exception:
+                        pass
+
+            if len(raw_rows) < 6:
+                body_conds = " OR ".join(["matn LIKE ?"] * len(terms))
+                try:
+                    cur.execute(
+                        f"SELECT kodeks, modda, matn FROM {src_table} WHERE {body_conds} LIMIT 40",
+                        [f"%{w}%" for w in terms],
+                    )
+                    add_rows(cur.fetchall())
+                except Exception:
+                    pass
+
         wants_cultural = any(x in q_low for x in ("madaniy", "tarix", "yodgorlik", "маданий"))
         wants_criminal = any(x in q_low for x in (
             "jinoyat", "qamoq", "tergov", "sudlanuvchi", "жиноят",
             "urish", "urush", "bezori", "bedor", "janjal", "kaltak",
-            "hujum", "jarohat", "shikast", "mudofaa", "firibgar", "ogir"
+            "hujum", "jarohat", "shikast", "mudofaa", "firibgar", "zarba"
         ))
         wants_civil = any(x in q_low for x in ("meros", "voris", "vasiyat", "kafil", "qarz", "kredit", "shartnoma", "ijara", "mulk", "moshina", "mashina", "avtomobil"))
         wants_family = any(x in q_low for x in ("aliment", "nikoh", "ajrim", "ajrash", "oila", "алимент", "никоҳ"))
@@ -447,6 +556,7 @@ def search_db(query: str, limit: int = 6):
             kodeks = clean_text(row[0])
             modda = clean_text(row[1])
             matn = clean_text(row[2])
+            key = (kodeks, modda)
             full_low = f"{kodeks} {modda} {matn}".lower()
             k_low = kodeks.lower()
             m_low = modda.lower()
@@ -454,7 +564,7 @@ def search_db(query: str, limit: int = 6):
             if not wants_cultural and ("madaniy meros" in full_low or "маданий мерос" in full_low):
                 continue
 
-            score = 0
+            score = 100 if key in priority_keys else 0
             for w in expanded:
                 if w in m_low:
                     score += 25
@@ -471,7 +581,7 @@ def search_db(query: str, limit: int = 6):
             if (wants_civil or wants_family) and not wants_criminal and ("jinoyat" in k_low or "жиноят" in k_low):
                 score -= 10
 
-            scored.append((score, {"kodeks": kodeks, "modda": modda, "matn": matn[:950]}))
+            scored.append((score, {"kodeks": kodeks, "modda": modda, "matn": matn[:1200]}))
 
         scored.sort(key=lambda x: x[0], reverse=True)
         return [item for _, item in scored[:limit]]
@@ -487,8 +597,8 @@ def build_topic_notes(prompt: str) -> str:
     if any(x in p for x in ("ajrim", "ajrash", "nikoh", "aliment", "oila", "farzand", "bola")):
         notes.append(
             "- Ajrim (nikohdan ajratish) faqat Oila kodeksi (37–48-moddalar) bilan tartibga solinadi. "
-            "FHDYO organi NOTARIUS EMAS (aslo '(notariusda)' deb yozma). "
-            "Oila kodeksi 46–48-moddalar ajrimni qayd etish va familiya haqida; bolalarning yashash joyi Oila kodeksi 75-modda, aliment 96–105-moddalarda."
+            "FHDYO organi NOTARIUS EMAS. Oila kodeksi 46–48-moddalar ajrimni qayd etish va familiya haqida; "
+            "bolalarning yashash joyi Oila kodeksi 75-modda, aliment 96–105-moddalarda."
         )
     if any(x in p for x in ("kafil", "kredit", "mib", "mip", "qarz")):
         notes.append(
@@ -502,16 +612,16 @@ def build_topic_notes(prompt: str) -> str:
         )
     if any(x in p for x in ("moshina", "mashina", "avtomobil", "transport")):
         notes.append(
-            "- Avtomobilni o'z nomiga o'tkazish: notariusda oldi-sotdi shartnomasi tuziladi, keyin 10 kun ichida YHXX (GAI) da qayta ro'yxatdan o'tkazilib yangi texpasport olinadi."
+            "- Avtomobilni o'z nomiga o'tkazish: notariusda oldi-sotdi shartnomasi tuziladi, keyin 10 kun ichida YHXX da qayta ro'yxatdan o'tkazilib yangi texpasport olinadi."
         )
-    if any(x in p for x in ("urish", "urush", "bezori", "bedor", "janjal", "kaltak", "hujum", "jarohat", "shikast", "mudofaa", "himoya")):
+    if any(x in p for x in ("urish", "urush", "bezori", "bedor", "janjal", "kaltak", "hujum", "jarohat", "shikast", "mudofaa", "himoya", "zarba")):
         notes.append(
-            "- O'zbekiston Jinoyat kodeksida: zaruriy mudofaa (o'zini himoya qilish) — 37-modda; "
-            "qasddan badanga shikast yetkazish — 104-modda (og'ir), 105-modda (o'rtacha og'ir), 109-modda (yengil); "
-            "bezorilik — 277-modda; zaruriy mudofaa chegarasidan chetga chiqib og'ir shikast yetkazish — 107-modda. "
-            "ASLO 119, 120, 49, 50-moddalarni jarohat yoki mudofaa deb yozma! "
-            "Yetkazilgan moddiy va ma'naviy zararni qoplash Fuqarolik kodeksi 985-modda (ma'naviy zarar 1021–1022-moddalar) bilan tartibga solinadi. "
-            "Bunday holatda avval Ichki ishlar organlariga (IIB — 102) ariza beriladi va sud-tibbiy ekspertiza tayinlanadi."
+            "- O'zbekiston Jinoyat kodeksida: zaruriy mudofaa — 37-modda; qasddan badanga og'ir shikast yetkazish — 104-modda; "
+            "o'rtacha og'ir shikast — 105-modda; zaruriy mudofaa chegarasidan chetga chiqib qasddan og'ir shikast yetkazish — 107-modda; "
+            "yengil shikast — 109-modda; bezorilik — 277-modda. "
+            "DIQQAT — TESKARI YOZMA: Fuqarolik kodeksi 985-modda = MODDIY ZARAR (umumiy zarar yetkazish), "
+            "Fuqarolik kodeksi 1021–1022-moddalar = MA'NAVIY ZARAR! "
+            "Bunday holatda avval Ichki ishlar organlariga (102) murojaat qilinadi va sud-tibbiy ekspertiza tayinlanadi."
         )
     return "\n".join(notes)
 
@@ -522,18 +632,21 @@ def ask_groq(prompt: str, context_rows: list):
     if not keys:
         return "API kalitlar sozlanmagan. Render Environment Variables bo'limida GROQ_API_KEYS ni tekshiring."
 
-    ctx = "\n".join([f"- {r['kodeks']} | {r['modda']}: {r['matn'][:600]}" for r in context_rows])[:4200]
+    ctx = "\n".join([f"- {r['kodeks']} | {r['modda']}: {r['matn'][:900]}" for r in context_rows])[:6500]
     topic_notes = build_topic_notes(prompt)
     topic_block = f"\nMAVZUGA OID ANIQ ESLATMALAR:\n{topic_notes}\n" if topic_notes else ""
 
     sys_msg = (
         "Sen O'zbekiston Respublikasi qonunchiligiga ixtisoslashgan tajribali huquqshunos — Advokatingiz AI yordamchisisan.\n"
-        "QAT'IY QOIDALAR:\n"
-        "1. Faqat sof, adabiy va bexato o'zbek tilida (lotin alifbosida) yoz. Inglizcha so'z va atamalarni qavs ichida ham MUTLAQO yozma (masalan: 'bodily injury', 'self-defence' kabi so'zlarni ishlatma).\n"
-        "2. O'zbekiston atamalarini to'g'ri ishlat: 'Ichki ishlar organlari (IIB)' (politsiya emas), 'jinoiy javobgarlik' (jazaviy emas), 'ish haqidan undiruv' (garnizon emas), 'avtomobil' (moshina emas), 'o'rnini bosmaydi', 'O'zbekiston Respublikasi' (O'ZRK emas).\n"
-        "3. MODDA RAQAMLARI BO'YICHA QAT'IY TAQIQ: Faqat berilgan baza ma'lumotlari yoki quyidagi eslatmalarda ko'rsatilgan aniq O'zbekiston modda raqamlarini yoz. 100% ishonching bo'lmagan yoki bazada yo'q modda raqamini ASLO o'ylab topma — shunchaki kodeks nomini yoz. Savolga aloqasiz moddalarni qo'shma.\n"
+        "QAT'IY QOIDALAR (BUZISH MUMKIN EMAS):\n"
+        "1. Faqat sof, adabiy va bexato o'zbek tilida (lotin alifbosida) yoz. Inglizcha so'z va atamalarni qavs ichida ham MUTLAQO yozma.\n"
+        "2. O'zbekiston atamalarini to'g'ri va takrorsiz ishlat: 'Ichki ishlar organlari' (aslo 'Politsiya' deb yozma va '(IIB)' ni ikki marta takrorlama), 'voqea joyi' (jang joyi emas), 'jinoiy javobgarlik' (jazaviy emas), 'moddiy zarar' (maddi emas), 'ish haqidan undiruv' (garnizon emas), 'avtomobil' (moshina emas), 'xizmati o'rnini bosmaydi'.\n"
+        "3. MODDA RAQAMI VA JAZO (SANKSIYA) TO'QISH QAT'IY TAQIQLANADI:\n"
+        "   - Faqat yuqoridagi 'Baza ma'lumotlari'da yoki pastdagi eslatmalarda berilgan aniq moddalarni keltir. Bazada yo'q va 100% ishonching bo'lmagan modda raqamini ASLO yozma.\n"
+        "   - ANIQ JAZO RAQAMLARINI (necha BHM baravar jarima, necha soat jamoat ishlari, necha yil qamoq) FAQAT 'Baza ma'lumotlari' matnida aynan yozilgan bo'lsagina keltir! Agar baza matnida aniq sanksiya raqami berilmagan bo'lsa, ASLO taxminan raqam yozma — shunchaki 'qonunchilikda tegishli jinoiy yoki ma'muriy javobgarlik nazarda tutilgan (aniq jazo miqdori modda matni va sud qarori bilan belgilanadi)' deb yoz!\n"
+        "   - Eslatma: majburiy jamoat ishlari hech qachon 'baravar'da emas, faqat SOATda o'lchanadi; jarima esa BHM baravarida o'lchanadi.\n"
         f"{topic_block}"
-        "4. Har bir modda yonida kodeks nomini ham yoz. Javobni qisqa, tushunarli sarlavhalar (###) va bandlar bilan tuz. Oxirida rasmiy advokatlik xizmati o'rnini bosmasligini bir jumlada eslat."
+        "4. Har bir modda yonida kodeks nomini ham yoz. Javobni qisqa, tushunarli sarlavhalar (###) va bandlar bilan tuz. Oxirida bu javob rasmiy advokatlik xizmati o'rnini bosmasligini bir jumlada eslat."
     )
     user_msg = f"Baza ma'lumotlari:\n{ctx or 'Mos modda topilmadi'}\n\nSavol: {clean_text(prompt)}"
 
@@ -547,7 +660,7 @@ def ask_groq(prompt: str, context_rows: list):
                     {"role": "system", "content": sys_msg},
                     {"role": "user", "content": user_msg},
                 ],
-                "temperature": 0.2,
+                "temperature": 0.15,
                 "max_tokens": 2400,
             }
             try:
@@ -583,7 +696,7 @@ def ask_groq(prompt: str, context_rows: list):
 def health():
     return {
         "status": "ok",
-        "version": "1.3-top-bar-legal-fix",
+        "version": "1.4-verified-legal-tts",
         "db_exists": os.path.exists(DB_PATH),
         "keys_count": len(load_keys()),
         "edge_tts": edge_tts is not None,
@@ -594,7 +707,8 @@ def health():
 def api_chat(req: ChatReq):
     rows = search_db(req.savol)
     answer = ask_groq(req.savol, rows)
-    return {"javob": answer, "moddalar": rows}
+    sources = [{"kodeks": r["kodeks"], "modda": r["modda"]} for r in rows]
+    return {"javob": answer, "moddalar": sources}
 
 
 @app.post("/api/tts")
@@ -716,6 +830,9 @@ main{padding:10px 12px 18px;max-width:780px;margin:auto}
 .msg-actions{display:flex;gap:8px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #1e293b;flex-wrap:wrap}
 .act-btn{padding:6px 12px;font-size:12.5px;border-radius:7px;background:#1e293b;border:1px solid #334155;color:#e2e8f0;cursor:pointer;font-weight:600}
 .act-btn.playing{background:#dc2626;border-color:#dc2626;color:#fff}
+.src-box{margin-top:10px;padding:8px 10px;background:#0f172a;border:1px solid #334155;border-radius:8px;font-size:12.5px;color:#94a3b8}
+.src-box summary{cursor:pointer;font-weight:600;color:#93c5fd}
+.src-box ul{margin:6px 0 0 18px;padding:0}
 .row{display:flex;gap:8px;margin-top:10px}
 input,select,textarea{width:100%;padding:12px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:15px}
 .row input{flex:1}
@@ -797,7 +914,7 @@ button:disabled{opacity:0.6;cursor:not-allowed}
       <button class="sec" onclick="clearChat()">Suhbat tarixini tozalash</button>
       <div class="info-box">
         <b>Ilova haqida</b><br>
-        Dastur: Advokatingiz AI (v1.3)<br>
+        Dastur: Advokatingiz AI (v1.4)<br>
         Muallif: Hoqon Shukur<br><br>
         <b>Maxfiylik va ogohlantirish</b><br>
         Savol va ariza matnlari faqat javob tayyorlash uchun qayta ishlanadi, uchinchi shaxslarga sotilmaydi. Ilova axborot-huquqiy yordamchi bo‘lib, rasmiy advokatlik xizmatini almashtirmaydi.
@@ -1161,6 +1278,16 @@ async function sendQ(custom) {
     aDiv.innerHTML = '';
     aDiv.appendChild(actions);
     aDiv.appendChild(bodyDiv);
+
+    if (Array.isArray(d.moddalar) && d.moddalar.length > 0) {
+      const det = document.createElement('details');
+      det.className = 'src-box';
+      const itemsHtml = d.moddalar
+        .map(m => '<li><b>' + escHtml(m.kodeks) + '</b> — ' + escHtml(m.modda) + '</li>')
+        .join('');
+      det.innerHTML = '<summary>📚 Baza manbalari (' + d.moddalar.length + ' ta tekshirilgan modda)</summary><ul>' + itemsHtml + '</ul>';
+      aDiv.appendChild(det);
+    }
 
     aDiv.scrollIntoView({behavior: 'smooth', block: 'start'});
   } catch (err) {
