@@ -692,7 +692,7 @@ def ask_groq(prompt: str, context_rows: list):
     raise HTTPException(status_code=502, detail=f"Groq xatosi: {last_err}")
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health():
     return {
         "status": "ok",
