@@ -23,8 +23,35 @@ STOP_WORDS = {
     "menga", "haqida", "malumot", "ma", "lumot", "ber", "bering",
     "nima", "qanday", "qanaqa", "uchun", "bilan", "kerak", "mumkin",
     "ekan", "bor", "yoq", "qilib", "qilsam", "boladi", "bo", "ladi",
-    "assalomu", "alaykum", "salom", "iltimos", "aytib", "tushuntir"
+    "assalomu", "alaykum", "salom", "iltimos", "aytib", "tushuntir",
+    "tushuntiring", "yordam", "savol", "qonun", "bo'yicha", "boyicha"
 }
+
+SYNONYMS = {
+    "meros": ["vorislik", "vasiyat", "merosxo"],
+    "voris": ["vorislik", "meros", "vasiyat"],
+    "vasiyat": ["vorislik", "meros"],
+    "aliment": ["aliment", "ota-ona", "farzand", "taminot"],
+    "ajrim": ["nikoh", "ajrashish", "bekor"],
+    "kredit": ["qarz", "kredit", "bank", "garov"],
+    "ish": ["mehnat", "ish haqi", "shartnoma", "bo'shatish"],
+    "jarima": ["ma'muriy", "jarima", "huquqbuzarlik"],
+}
+
+
+def lat_to_cyr(word: str) -> str:
+    w = word.lower()
+    for a, b in [
+        ("sh", "ш"), ("ch", "ч"), ("ng", "нг"), ("ya", "я"),
+        ("yo", "ё"), ("yu", "ю"), ("ye", "е"), ("o'", "ў"),
+        ("o‘", "ў"), ("g'", "ғ"), ("g‘", "ғ"),
+    ]:
+        w = w.replace(a, b)
+    tbl = str.maketrans(
+        "abdefghijklmnopqrstuvxyz",
+        "абдефгҳижклмнопқрстувхйз",
+    )
+    return w.translate(tbl)
 
 
 def clean_text(s: str) -> str:
@@ -110,56 +137,102 @@ class DocReq(BaseModel):
     matn: str
 
 
-def search_db(query: str, limit: int = 5):
+def search_db(query: str, limit: int = 6):
     if not os.path.exists(DB_PATH):
         return []
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
-    rows = []
+    candidates = []
+    q_low = query.lower()
     try:
-        words = [
-            w for w in re.findall(r"[0-9A-Za-zА-Яа-яЎўҚқҒғҲҳ]+", query.lower())
-            if len(w) >= 2 and w not in STOP_WORDS
+        base_words = [
+            w for w in re.findall(r"[0-9A-Za-zА-Яа-яЎўҚқҒғҲҳ]+", q_low)
+            if len(w) >= 3 and w not in STOP_WORDS
         ]
-        if not words:
-            words = re.findall(r"[0-9A-Za-zА-Яа-яЎўҚқҒғҲҳ]+", query.lower())
+        if not base_words:
+            base_words = re.findall(r"[0-9A-Za-zА-Яа-яЎўҚқҒғҲҳ]+", q_low)
+
+        expanded = []
+        for w in base_words:
+            if w not in expanded:
+                expanded.append(w)
+            for k, vals in SYNONYMS.items():
+                if k in w:
+                    for v in vals:
+                        if v not in expanded:
+                            expanded.append(v)
+        for w in list(expanded):
+            if re.match(r"^[a-z]+$", w):
+                cw = lat_to_cyr(w)
+                if cw and cw not in expanded:
+                    expanded.append(cw)
 
         cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
         tables = [r[0] for r in cur.fetchall()]
         table = "qonunlar_fts" if "qonunlar_fts" in tables else ("qonunlar" if "qonunlar" in tables else (tables[0] if tables else None))
-        if not table:
+        if not table or not expanded:
             return []
 
-        if table == "qonunlar_fts" and words:
-            fts_q = " OR ".join(f'"{w}"' for w in words[:6])
+        if table == "qonunlar_fts":
+            fts_q = " OR ".join(f'"{w}"' for w in expanded[:8])
             try:
                 cur.execute(
-                    "SELECT kodeks, modda, matn FROM qonunlar_fts WHERE qonunlar_fts MATCH ? LIMIT ?",
-                    (fts_q, limit),
+                    "SELECT kodeks, modda, matn FROM qonunlar_fts WHERE qonunlar_fts MATCH ? LIMIT 40",
+                    (fts_q,),
                 )
-                rows = cur.fetchall()
+                candidates = cur.fetchall()
             except Exception:
-                rows = []
+                candidates = []
 
-        if not rows and words:
-            conds = " OR ".join(["modda LIKE ? OR matn LIKE ?"] * min(len(words), 4))
+        if not candidates:
+            terms = expanded[:6]
+            conds = " OR ".join(["modda LIKE ? OR matn LIKE ?"] * len(terms))
             params = []
-            for w in words[:4]:
+            for w in terms:
                 params.extend([f"%{w}%", f"%{w}%"])
-            params.append(limit)
             cur.execute(
-                f"SELECT kodeks, modda, matn FROM {table} WHERE {conds} LIMIT ?",
+                f"SELECT kodeks, modda, matn FROM {table} WHERE {conds} LIMIT 40",
                 params,
             )
-            rows = cur.fetchall()
+            candidates = cur.fetchall()
+
+        wants_cultural = any(x in q_low for x in ("madaniy", "tarix", "yodgorlik", "маданий"))
+        wants_inheritance = any(x in q_low for x in ("meros", "voris", "vasiyat", "мерос", "ворис"))
+        wants_family = any(x in q_low for x in ("aliment", "nikoh", "ajrim", "ajrash", "oila", "алимент"))
+        wants_labor = any(x in q_low for x in ("ish", "mehnat", "maosh", "tatil", "меҳнат"))
+
+        scored = []
+        for row in candidates:
+            kodeks = clean_text(row[0])
+            modda = clean_text(row[1])
+            matn = clean_text(row[2])
+            full_low = f"{kodeks} {modda} {matn}".lower()
+            k_low = kodeks.lower()
+
+            if not wants_cultural and ("madaniy meros" in full_low or "маданий мерос" in full_low):
+                continue
+
+            score = 0
+            for w in expanded:
+                if w in modda.lower():
+                    score += 5
+                score += min(full_low.count(w), 5)
+
+            if wants_inheritance and ("fuqarolik" in k_low or "фуқаролик" in k_low):
+                score += 15
+            if wants_family and ("oila" in k_low or "оила" in k_low):
+                score += 15
+            if wants_labor and ("mehnat" in k_low or "меҳнат" in k_low):
+                score += 15
+
+            scored.append((score, {"kodeks": kodeks, "modda": modda, "matn": matn[:900]}))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [item for _, item in scored[:limit]]
     except Exception:
-        rows = []
+        return []
     finally:
         conn.close()
-    return [
-        {"kodeks": clean_text(r[0]), "modda": clean_text(r[1]), "matn": clean_text(r[2])[:800]}
-        for r in rows
-    ]
 
 
 def ask_groq(prompt: str, context_rows: list):
@@ -168,13 +241,16 @@ def ask_groq(prompt: str, context_rows: list):
     if not keys:
         return "API kalitlar sozlanmagan. Render Environment Variables bo'limida GROQ_API_KEYS ni tekshiring."
 
-    ctx = "\n".join([f"- {r['kodeks']} | {r['modda']}: {r['matn'][:450]}" for r in context_rows])[:3000]
+    ctx = "\n".join([f"- {r['kodeks']} | {r['modda']}: {r['matn'][:500]}" for r in context_rows])[:3500]
     sys_msg = (
-        "Sen O'zbekiston qonunchiligiga asoslangan Advokatingiz AI yordamchisisan. "
-        "Javobni aniq, tushunarli, sodda o'zbek tilida (lotin alifbosida) ber. "
-        "Tegishli kodeks va moddalarni keltir. Oxirida bu rasmiy advokatlik xizmati emasligini qisqa eslat."
+        "Sen O'zbekiston Respublikasi qonunchiligiga ixtisoslashgan Advokatingiz AI huquqiy yordamchisisan.\n"
+        "QAT'IY QOIDALAR:\n"
+        "1. Faqat O'zbekiston Respublikasining amaldagi qonunchiligiga tayanib, sodda va aniq o'zbek tilida (lotin alifbosida) javob ber.\n"
+        "2. HECH QACHON modda raqamini taxmin qilib yoki o'ylab topib yozma! Faqat berilgan baza ma'lumotlarida mavjud bo'lgan yoki 100% aniq biladigan O'zbekiston kodeks moddalarinigina yoz (masalan, O'zR Fuqarolik kodeksida vorislik/meros 1112–1157-moddalar, merosni qabul qilish muddati 6 oy). Agar aniq modda raqamiga 100% ishonching bo'lmasa, raqam yozmasdan faqat kodeks nomini ko'rsat.\n"
+        "3. Agar baza ma'lumotlarida savolga aloqasiz moddalar (masalan, meros savoliga 'madaniy meros' yoki Jinoyat kodeksi moddalari) tushib qolgan bo'lsa, ularni MUTLAQO ishlatma va javobga qo'shma.\n"
+        "4. Javobni aniq bo'limlar va qisqa bandlar bilan tushunarli qilib tuz. Oxirida bu rasmiy advokatlik xizmati emasligini bir jumlada eslat."
     )
-    user_msg = f"Baza ma'lumotlari:\n{ctx or 'Topilmadi'}\n\nSavol: {clean_text(prompt)}"
+    user_msg = f"Baza ma'lumotlari:\n{ctx or 'Mos modda topilmadi'}\n\nSavol: {clean_text(prompt)}"
 
     last_err = ""
     for k in keys:
@@ -186,8 +262,8 @@ def ask_groq(prompt: str, context_rows: list):
                     {"role": "system", "content": sys_msg},
                     {"role": "user", "content": user_msg},
                 ],
-                "temperature": 0.3,
-                "max_tokens": 1500,
+                "temperature": 0.2,
+                "max_tokens": 1600,
             }
             try:
                 req = urllib.request.Request(
@@ -201,7 +277,9 @@ def ask_groq(prompt: str, context_rows: list):
                 )
                 with urllib.request.urlopen(req, timeout=35) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
-                    return data["choices"][0]["message"]["content"]
+                    ans = data["choices"][0]["message"]["content"]
+                    ans = re.sub(r"<think>.*?</think>", "", ans, flags=re.S).strip()
+                    return ans
             except urllib.error.HTTPError as e:
                 body = e.read().decode("utf-8", errors="ignore")
                 last_err = f"HTTP {e.code} ({model_name}): {body[:260]}"
@@ -281,14 +359,30 @@ def home():
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0}
-header{padding:14px 16px;background:#1e293b;font-weight:700;border-bottom:1px solid #334155;text-align:center}
-.tabs{display:flex;gap:6px;padding:10px 14px 0;max-width:760px;margin:auto}
+header{padding:14px 16px;background:#1e293b;font-weight:700;border-bottom:1px solid #334155;text-align:center;font-size:15px}
+.tabs{display:flex;gap:6px;padding:10px 12px 0;max-width:780px;margin:auto}
 .tab{flex:1;padding:10px 6px;border:1px solid #334155;border-radius:8px;background:#1e293b;color:#cbd5e1;font-weight:600;font-size:13px;cursor:pointer}
 .tab.active{background:#2563eb;border-color:#2563eb;color:#fff}
-main{padding:12px 14px 20px;max-width:760px;margin:auto}
+main{padding:12px 12px 18px;max-width:780px;margin:auto}
 .panel{display:none}
 .panel.active{display:block}
-#box{background:#020617;border:1px solid #334155;border-radius:10px;padding:14px;height:56vh;overflow-y:auto;white-space:pre-wrap;line-height:1.55}
+#box{background:#020617;border:1px solid #334155;border-radius:12px;padding:12px;height:60vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:92%;padding:11px 14px;border-radius:12px;line-height:1.6;font-size:14.5px;word-wrap:break-word}
+.msg.user{align-self:flex-end;background:#2563eb;color:#fff;border-bottom-right-radius:4px}
+.msg.ai{align-self:flex-start;background:#111c33;border:1px solid #1e293b;color:#e2e8f0;border-bottom-left-radius:4px;width:96%}
+.msg.ai h4{margin:10px 0 6px;color:#60a5fa;font-size:15px}
+.msg.ai h4:first-child{margin-top:0}
+.msg.ai p{margin:6px 0}
+.msg.ai ul,.msg.ai ol{margin:6px 0 6px 20px;padding:0}
+.msg.ai li{margin:4px 0}
+.msg.ai blockquote{margin:8px 0;padding:8px 10px;border-left:3px solid #3b82f6;background:#0f172a;border-radius:4px;color:#cbd5e1}
+.tbl-wrap{overflow-x:auto;margin:8px 0}
+.msg.ai table{width:100%;border-collapse:collapse;font-size:13.5px}
+.msg.ai th,.msg.ai td{border:1px solid #334155;padding:7px 9px;text-align:left}
+.msg.ai th{background:#1e293b;color:#93c5fd}
+.msg-actions{display:flex;gap:8px;margin-top:10px;padding-top:8px;border-top:1px solid #1e293b;flex-wrap:wrap}
+.act-btn{padding:6px 11px;font-size:12.5px;border-radius:7px;background:#1e293b;border:1px solid #334155;color:#e2e8f0;cursor:pointer;font-weight:600}
+.act-btn.playing{background:#dc2626;border-color:#dc2626;color:#fff}
 .row{display:flex;gap:8px;margin-top:10px}
 input,select,textarea{width:100%;padding:12px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:15px}
 .row input{flex:1}
@@ -297,8 +391,6 @@ button.sec{background:#334155}
 button:disabled{opacity:0.6;cursor:not-allowed}
 .card{background:#020617;border:1px solid #334155;border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:10px}
 .res{background:#1e293b;border-radius:8px;padding:12px;white-space:pre-wrap;line-height:1.5}
-.set-row{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:#1e293b;border-radius:8px}
-.set-row input[type="checkbox"]{width:20px;height:20px;margin:0}
 .info-box{background:#1e293b;border-radius:8px;padding:12px;font-size:14px;line-height:1.6;color:#cbd5e1}
 .note{font-size:12px;color:#94a3b8;margin-top:10px;text-align:center}
 </style>
@@ -313,9 +405,11 @@ button:disabled{opacity:0.6;cursor:not-allowed}
 </div>
 <main>
   <div id="tab-chat" class="panel active">
-    <div id="box">Assalomu alaykum! Huquqiy savolingizni yozing yoki mikrofon orqali ayting.</div>
+    <div id="box">
+      <div class="msg ai">Assalomu alaykum! Huquqiy savolingizni yozing yoki mikrofon orqali ayting. Javobni eshitish uchun uning ostidagi <b>🔊 Eshitish</b> tugmasini bosishingiz mumkin.</div>
+    </div>
     <div class="row">
-      <input id="q" placeholder="Masalan: meros haqida malumot ber" onkeydown="if(event.key==='Enter') sendQ()">
+      <input id="q" placeholder="Masalan: meros haqida ma'lumot ber" onkeydown="if(event.key==='Enter') sendQ()">
       <button id="sendBtn" onclick="sendQ()">Yuborish</button>
       <button onclick="voiceQ()" title="Ovozli savol">🎤</button>
     </div>
@@ -351,15 +445,13 @@ button:disabled{opacity:0.6;cursor:not-allowed}
 
   <div id="tab-settings" class="panel">
     <div class="card">
-      <label class="set-row">
-        <span>Javoblarni ovozli o'qish</span>
-        <input id="ttsToggle" type="checkbox" onchange="saveTts()">
-      </label>
       <button class="sec" onclick="clearChat()">Suhbat tarixini tozalash</button>
       <div class="info-box">
         <b>Ilova haqida</b><br>
         Dastur: Advokatingiz AI (v1.0)<br>
         Muallif: Hoqon Shukur<br><br>
+        <b>Ovozli o'qish</b><br>
+        Javoblar avtomatik o'qilmaydi. Eshitish uchun har bir javob ostidagi <b>🔊 Eshitish</b> tugmasini bosing.<br><br>
         <b>Maxfiylik va ogohlantirish</b><br>
         Savol va ariza matnlari faqat javob tayyorlash uchun qayta ishlanadi, uchinchi shaxslarga sotilmaydi. Ilova axborot-huquqiy yordamchi bo'lib, rasmiy advokatlik xizmatini almashtirmaydi.
       </div>
@@ -369,23 +461,160 @@ button:disabled{opacity:0.6;cursor:not-allowed}
   <div class="note">Eslatma: Ilova axborot-huquqiy yordamchi vosita bo'lib, rasmiy advokatlik o'rnini bosmaydi.</div>
 </main>
 <script>
-const ttsEl = document.getElementById('ttsToggle');
-ttsEl.checked = localStorage.getItem('adv_tts') !== '0';
+let activeBtn = null;
+let speakSession = 0;
 
-function saveTts() {
-  localStorage.setItem('adv_tts', ttsEl.checked ? '1' : '0');
-  if (!ttsEl.checked && 'speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
+function stopSpeech() {
+  speakSession++;
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  if (activeBtn) {
+    activeBtn.textContent = '🔊 Eshitish';
+    activeBtn.classList.remove('playing');
+    activeBtn = null;
   }
 }
 
+function cleanSpeechText(md) {
+  return String(md || '')
+    .replace(/[#*>`_~|]/g, ' ')
+    .replace(/-{2,}/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function toggleSpeak(btn, rawText) {
+  if (!('speechSynthesis' in window)) {
+    alert("Qurilma ovozli o'qishni qo'llamaydi.");
+    return;
+  }
+  if (activeBtn === btn) {
+    stopSpeech();
+    return;
+  }
+  stopSpeech();
+  const clean = cleanSpeechText(rawText);
+  if (!clean) return;
+
+  activeBtn = btn;
+  btn.textContent = "⏹ To'xtatish";
+  btn.classList.add('playing');
+
+  const mySession = speakSession;
+  const parts = clean.match(/[^.!?]+[.!?]*/g) || [clean];
+  let idx = 0;
+
+  function playNext() {
+    if (mySession !== speakSession) return;
+    if (idx >= parts.length) {
+      stopSpeech();
+      return;
+    }
+    const chunk = parts[idx++].trim();
+    if (!chunk) { playNext(); return; }
+    const u = new SpeechSynthesisUtterance(chunk);
+    u.lang = 'uz-UZ';
+    u.onend = () => playNext();
+    u.onerror = () => stopSpeech();
+    window.speechSynthesis.speak(u);
+  }
+  playNext();
+}
+
+function escHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function inlineMd(s) {
+  return s
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    .replace(/`(.+?)`/g, '<code>$1</code>');
+}
+
+function renderMd(md) {
+  const lines = escHtml(md).split('\n');
+  let html = '';
+  let inUl = false;
+  let inOl = false;
+  let i = 0;
+
+  function closeLists() {
+    if (inUl) { html += '</ul>'; inUl = false; }
+    if (inOl) { html += '</ol>'; inOl = false; }
+  }
+
+  while (i < lines.length) {
+    const line = lines[i].trim();
+
+    if (!line) {
+      closeLists();
+      i++;
+      continue;
+    }
+
+    if (line.startsWith('|') && i + 1 < lines.length && /^\|?[\s:-]+\|/.test(lines[i + 1].trim())) {
+      closeLists();
+      const headCells = line.split('|').map(c => c.trim()).filter(Boolean);
+      html += '<div class="tbl-wrap"><table><thead><tr>' + headCells.map(c => '<th>' + inlineMd(c) + '</th>').join('') + '</tr></thead><tbody>';
+      i += 2;
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        const rowCells = lines[i].trim().split('|').map(c => c.trim()).filter(Boolean);
+        html += '<tr>' + rowCells.map(c => '<td>' + inlineMd(c) + '</td>').join('') + '</tr>';
+        i++;
+      }
+      html += '</tbody></table></div>';
+      continue;
+    }
+
+    if (/^#{1,4}\s+/.test(line)) {
+      closeLists();
+      html += '<h4>' + inlineMd(line.replace(/^#{1,4}\s+/, '')) + '</h4>';
+      i++;
+      continue;
+    }
+
+    if (line.startsWith('&gt;')) {
+      closeLists();
+      html += '<blockquote>' + inlineMd(line.replace(/^&gt;\s*/, '')) + '</blockquote>';
+      i++;
+      continue;
+    }
+
+    if (/^[-*]\s+/.test(line)) {
+      if (inOl) { html += '</ol>'; inOl = false; }
+      if (!inUl) { html += '<ul>'; inUl = true; }
+      html += '<li>' + inlineMd(line.replace(/^[-*]\s+/, '')) + '</li>';
+      i++;
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(line)) {
+      if (inUl) { html += '</ul>'; inUl = false; }
+      if (!inOl) { html += '<ol>'; inOl = true; }
+      html += '<li>' + inlineMd(line.replace(/^\d+\.\s+/, '')) + '</li>';
+      i++;
+      continue;
+    }
+
+    closeLists();
+    html += '<p>' + inlineMd(line) + '</p>';
+    i++;
+  }
+  closeLists();
+  return html;
+}
+
 function clearChat() {
-  document.getElementById('box').textContent = "Assalomu alaykum! Huquqiy savolingizni yozing yoki mikrofon orqali ayting.";
-  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-  alert("Suhbat tozalandi.");
+  stopSpeech();
+  document.getElementById('box').innerHTML =
+    '<div class="msg ai">Suhbat tozalandi. Yangi huquqiy savolingizni yozishingiz mumkin.</div>';
 }
 
 function showTab(name, btn) {
+  stopSpeech();
   document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.getElementById('tab-' + name).classList.add('active');
@@ -399,8 +628,18 @@ async function sendQ(custom) {
   const q = (custom || el.value || '').trim();
   if (!q) return;
 
-  box.textContent += "\n\nSiz: " + q + "\n⏳ Javob tayyorlanmoqda...";
+  stopSpeech();
+  const uDiv = document.createElement('div');
+  uDiv.className = 'msg user';
+  uDiv.textContent = q;
+  box.appendChild(uDiv);
+
+  const aDiv = document.createElement('div');
+  aDiv.className = 'msg ai';
+  aDiv.textContent = '⏳ Javob tayyorlanmoqda...';
+  box.appendChild(aDiv);
   box.scrollTop = box.scrollHeight;
+
   if (!custom) el.value = '';
   btn.disabled = true;
 
@@ -412,27 +651,39 @@ async function sendQ(custom) {
     });
     const d = await r.json();
     const javob = d.javob || d.detail || 'Xatolik yuz berdi.';
-    box.textContent = box.textContent.replace("⏳ Javob tayyorlanmoqda...", "Advokatingiz AI:\n" + javob);
-    box.scrollTop = box.scrollHeight;
-    if (d.javob) speak(d.javob);
+    aDiv.innerHTML = renderMd(javob);
+
+    const actions = document.createElement('div');
+    actions.className = 'msg-actions';
+
+    const speakBtn = document.createElement('button');
+    speakBtn.className = 'act-btn';
+    speakBtn.textContent = '🔊 Eshitish';
+    speakBtn.onclick = () => toggleSpeak(speakBtn, javob);
+
+    const copyBtn = document.createElement('button');
+    copyBtn.className = 'act-btn';
+    copyBtn.textContent = '📋 Nusxalash';
+    copyBtn.onclick = () => {
+      navigator.clipboard.writeText(cleanSpeechText(javob));
+      copyBtn.textContent = '✅ Nusxalandi';
+      setTimeout(() => copyBtn.textContent = '📋 Nusxalash', 1500);
+    };
+
+    actions.appendChild(speakBtn);
+    actions.appendChild(copyBtn);
+    aDiv.appendChild(actions);
+
+    aDiv.scrollIntoView({behavior: 'smooth', block: 'start'});
   } catch (err) {
-    box.textContent = box.textContent.replace("⏳ Javob tayyorlanmoqda...", "Ulanish xatosi: " + err.message);
+    aDiv.textContent = 'Ulanish xatosi: ' + err.message;
   } finally {
     btn.disabled = false;
   }
 }
 
-function speak(txt) {
-  if (!ttsEl.checked || !('speechSynthesis' in window) || !txt) return;
-  try {
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(txt.slice(0, 600));
-    u.lang = 'uz-UZ';
-    window.speechSynthesis.speak(u);
-  } catch (e) {}
-}
-
 function voiceQ() {
+  stopSpeech();
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) {
     alert("Brauzer ovozli qidiruvni qo'llamaydi.");
