@@ -4,6 +4,7 @@ import io
 import json
 import sqlite3
 import urllib.request
+import urllib.error
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
@@ -16,6 +17,7 @@ DB_PATH = os.path.join(APP_DIR, "qonunlar.db")
 KEYS_PATH = os.path.join(APP_DIR, "api_kalitlar.txt")
 
 app = FastAPI(title="Advokatingiz AI API")
+CACHED_MODELS = []
 
 STOP_WORDS = {
     "menga", "haqida", "malumot", "ma", "lumot", "ber", "bering",
@@ -25,11 +27,15 @@ STOP_WORDS = {
 }
 
 
+def clean_text(s: str) -> str:
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", str(s or "")).strip()
+
+
 def load_keys():
     keys = []
     env_keys = os.environ.get("GROQ_API_KEYS", "")
     for k in env_keys.replace(",", "\n").splitlines():
-        k = k.strip()
+        k = k.strip().strip('"').strip("'")
         if k:
             keys.append(k)
     if os.path.exists(KEYS_PATH):
@@ -39,6 +45,46 @@ def load_keys():
                 if line and not line.startswith("#") and line not in keys:
                     keys.append(line)
     return keys
+
+
+def fetch_groq_models(api_key: str):
+    global CACHED_MODELS
+    if CACHED_MODELS:
+        return CACHED_MODELS
+    try:
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/models",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "User-Agent": "Mozilla/5.0",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        ids = [m["id"] for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
+        skip = ("whisper", "tts", "guard", "embed", "playai", "orpheus", "safeguard", "compound")
+        chat_ids = [m for m in ids if not any(s in m.lower() for s in skip)]
+        priority = [
+            "llama-3.3-70b-versatile",
+            "meta-llama/llama-4-maverick-17b-128e-instruct",
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "qwen/qwen3-32b",
+            "llama-3.1-8b-instant",
+        ]
+        ordered = [m for m in priority if m in chat_ids]
+        for m in chat_ids:
+            if m not in ordered:
+                ordered.append(m)
+        if ordered:
+            CACHED_MODELS = ordered
+            return CACHED_MODELS
+    except Exception:
+        pass
+    return [
+        "llama-3.3-70b-versatile",
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "llama-3.1-8b-instant",
+    ]
 
 
 class ChatReq(BaseModel):
@@ -64,7 +110,7 @@ class DocReq(BaseModel):
     matn: str
 
 
-def search_db(query: str, limit: int = 6):
+def search_db(query: str, limit: int = 5):
     if not os.path.exists(DB_PATH):
         return []
     conn = sqlite3.connect(DB_PATH)
@@ -110,45 +156,62 @@ def search_db(query: str, limit: int = 6):
         rows = []
     finally:
         conn.close()
-    return [{"kodeks": str(r[0]), "modda": str(r[1]), "matn": str(r[2])[:1200]} for r in rows]
+    return [
+        {"kodeks": clean_text(r[0]), "modda": clean_text(r[1]), "matn": clean_text(r[2])[:800]}
+        for r in rows
+    ]
 
 
 def ask_groq(prompt: str, context_rows: list):
+    global CACHED_MODELS
     keys = load_keys()
     if not keys:
         return "API kalitlar sozlanmagan. Render Environment Variables bo'limida GROQ_API_KEYS ni tekshiring."
-    ctx = "\n".join([f"- {r['kodeks']} | {r['modda']}: {r['matn'][:500]}" for r in context_rows])
+
+    ctx = "\n".join([f"- {r['kodeks']} | {r['modda']}: {r['matn'][:450]}" for r in context_rows])[:3000]
     sys_msg = (
         "Sen O'zbekiston qonunchiligiga asoslangan Advokatingiz AI yordamchisisan. "
         "Javobni aniq, tushunarli, sodda o'zbek tilida (lotin alifbosida) ber. "
         "Tegishli kodeks va moddalarni keltir. Oxirida bu rasmiy advokatlik xizmati emasligini qisqa eslat."
     )
-    payload = {
-        "model": "llama-3.3-70b-versatile",
-        "messages": [
-            {"role": "system", "content": sys_msg},
-            {"role": "user", "content": f"Baza ma'lumotlari:\n{ctx or 'Topilmadi'}\n\nSavol: {prompt}"},
-        ],
-        "temperature": 0.3,
-        "max_tokens": 2048,
-    }
+    user_msg = f"Baza ma'lumotlari:\n{ctx or 'Topilmadi'}\n\nSavol: {clean_text(prompt)}"
+
     last_err = ""
     for k in keys:
-        try:
-            req = urllib.request.Request(
-                "https://api.groq.com/openai/v1/chat/completions",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={
-                    "Authorization": f"Bearer {k}",
-                    "Content-Type": "application/json",
-                    "User-Agent": "AdvokatingizAI/1.0",
-                },
-            )
-            with urllib.request.urlopen(req, timeout=35) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                return data["choices"][0]["message"]["content"]
-        except Exception as e:
-            last_err = str(e)
+        models = fetch_groq_models(k)
+        for model_name in models[:4]:
+            payload = {
+                "model": model_name,
+                "messages": [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": user_msg},
+                ],
+                "temperature": 0.3,
+                "max_tokens": 1500,
+            }
+            try:
+                req = urllib.request.Request(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={
+                        "Authorization": f"Bearer {k}",
+                        "Content-Type": "application/json",
+                        "User-Agent": "Mozilla/5.0",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=35) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    return data["choices"][0]["message"]["content"]
+            except urllib.error.HTTPError as e:
+                body = e.read().decode("utf-8", errors="ignore")
+                last_err = f"HTTP {e.code} ({model_name}): {body[:260]}"
+                if e.code in (401, 403, 429):
+                    break
+                CACHED_MODELS = []
+                continue
+            except Exception as e:
+                last_err = f"{model_name}: {str(e)}"
+                break
     raise HTTPException(status_code=502, detail=f"Groq xatosi: {last_err}")
 
 
@@ -351,7 +414,7 @@ async function sendQ(custom) {
     const javob = d.javob || d.detail || 'Xatolik yuz berdi.';
     box.textContent = box.textContent.replace("⏳ Javob tayyorlanmoqda...", "Advokatingiz AI:\n" + javob);
     box.scrollTop = box.scrollHeight;
-    speak(javob);
+    if (d.javob) speak(d.javob);
   } catch (err) {
     box.textContent = box.textContent.replace("⏳ Javob tayyorlanmoqda...", "Ulanish xatosi: " + err.message);
   } finally {
